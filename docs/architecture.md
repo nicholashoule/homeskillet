@@ -20,7 +20,8 @@ Do not move Go code back into a configuration repository or add runtime dependen
 
 ## Execution Flow
 
-`main.go` only calls `cli.Run`. The packages under `internal/` divide the work:
+`main.go` only calls `cli.Run`, and exits with the status `cli.ExitStatus` gives its error: 2 for a `usageError`, 1 for
+any other. The packages under `internal/` divide the work:
 
 | Package | Owns |
 |---|---|
@@ -50,11 +51,12 @@ A command runs in this order:
    below through `config.Load`, then `link.CheckSource` for every entry, for every platform, with each issue collected
    rather than the first returned. `wsl` (see wsl_windows.go) passes the command on to the Linux build in a
    distribution, after copying a Windows clone there through the hidden `__mirror` command (see wsl.go and package
-   mirror), which that build runs on the copy it receives; `wsl install` records itself there through the hidden
-   `__windows-build` command, and the Linux build's `wsl` hands over to that recorded program (see wsl_unix.go). The
-   rest refuse a home directory that fails `trust.CheckLocation`; `self` then continues as described under [Installing
-   homeskillet](#installing-homeskillet), and `backups` lists, or purges once approved, the data directory's backups
-   (see backups.go).
+   mirror), which that build runs on the copy it receives, or for a dry run when the clone has changed, through the
+   hidden `__preview` command, which reads a temporary copy in the place of the one it stands in for; `wsl install`
+   records itself there through the hidden `__windows-build` command, and the Linux build's `wsl` hands over to that
+   recorded program (see wsl_unix.go). The rest refuse a home directory that fails `trust.CheckLocation`; `self` then
+   continues as described under [Installing homeskillet](#installing-homeskillet), and `backups` lists, or purges once
+   approved, the data directory's backups (see backups.go).
 2. `canonicalDirectory` resolves the repository and existing home directory, with a leading `~` as the user's home,
    which no shell expands in `cmd`. Packages link and trust compare path strings, which is only sound for canonical
    paths. The resolved repository must pass `trust.CheckLocation`. A current directory it refuses, when no repository is
@@ -73,19 +75,20 @@ A command runs in this order:
    for doing nothing.
 4. For links, the CLI resolves the data directory (see `dataDir`). Then `link.Prepare` checks data directory ownership,
    and repository, home, and target directory ownership except for `unlink`, and validates every selected source, target
-   parent, and target state, then adds an `Orphaned` plan for each recorded link the repository no longer declares. It
-   changes nothing, so any failure leaves the home directory untouched. Files named after the repository narrow it to
-   those entries (`link.PrepareSelected`, with the CLI's `matcher`): only their sources and targets are checked, every
-   entry still counts as declared, and a name matching nothing fails before any change. The CLI notes each link a shell
-   would run instead of another command (`shadowed`), then prints the plans for status, dry runs, or blocked links.
-   Otherwise `link.Backup` (only for `link --force`) moves conflicts into the data directory's `backups/`, `link.Create`
-   removes orphans and makes missing symlinks, or `link.Remove` deletes owned links and orphans. If linking fails after
-   `link.Backup`, `link.Restore` moves back what was not yet replaced. Either way `link.Refresh` reads each target's
-   state again and `link.Save` records the links that exist, keeping other recorded links when files were named. In a
-   terminal, `cli`'s view (report.go) prints a header, groups, and a closing line, with bold headings and green or
-   yellow results when `colorFor` (color.go) allows: only at a terminal, without `NO_COLOR` or `TERM=dumb`, and on
-   Windows once the console takes color codes. Otherwise each entry or change is one tab-separated line, the format
-   scripts parse.
+   parent, and target state, then adds an `Orphaned` plan for each recorded link the repository no longer declares. A
+   target that is a recorded link to the same file of a repository that is gone is `Relink` rather than a conflict
+   (`movedLinks`). It changes nothing, so any failure leaves the home directory untouched. Files named after the
+   repository narrow it to those entries (`link.PrepareSelected`, with the CLI's `matcher`): only their sources and
+   targets are checked, every entry still counts as declared, and a name matching nothing fails before any change. The
+   CLI notes each link a shell would run instead of another command (`shadowed`), then prints the plans for status, dry
+   runs, or blocked links. Otherwise `link.Backup` (only for `link --force`) moves conflicts into the data directory's
+   `backups/`, `link.Create` removes orphans, makes missing symlinks, and replaces those to relink, or `link.Remove`
+   deletes owned links, those to relink, and orphans. If linking fails after `link.Backup`, `link.Restore` moves back
+   what was not yet replaced. Either way `link.Refresh` reads each target's state again and `link.Save` records the
+   links that exist, keeping other recorded links when files were named. In a terminal, `cli`'s view (report.go) prints
+   a header, groups, and a closing line, with bold headings and green or yellow results when `colorFor` (color.go)
+   allows: only at a terminal, without `NO_COLOR` or `TERM=dumb`, and on Windows once the console takes color codes.
+   Otherwise each entry or change is one tab-separated line, the format scripts parse.
 5. For setup, the CLI keeps only the steps named after `setup`, if any, in manifest order, failing first on a name that
    matches no step for this platform (`selectSteps`), and offers those even when done (`setup.Options.Again`).
    `setup.Prepare` returns at once when there are no steps. Otherwise it requires the whole repository tree to be
@@ -94,7 +97,8 @@ A command runs in this order:
    records that it last succeeded with the fingerprint it has now, of its commands and its inputs' contents (inputs.go);
    `setup.Run` records it after it succeeds. Dry runs list the steps. Otherwise `setup.Run` lists each done step with
    what was found, shows each pending step with every command in its `run`, asks for approval (default no) unless
-   `--yes` was given, and runs approved steps' commands in order, stopping at the first failure. Before each step it
+   `--yes` was given, and runs approved steps' commands in order, stopping at the first failure. A step that succeeds
+   without making what its `creates` or `provides` names is reported with a note (`Plan.Missing`). Before each step it
    checks again whether the step is done and that the tree passes `trust.CheckTree`, since an earlier step may have
    changed either. Under `--yes`, steps get no input and run in a session of their own, without the terminal
    (`runDetached`); an interrupt is passed on to them, and stops setup. Before each step, `searchPath` appends the
@@ -220,7 +224,8 @@ Like `link.Prepare`, each command checks everything before changing anything, an
 - Setup steps run only after the whole repository tree passes the ownership rules and every symlink in it stays inside
   the repository at every hop (`trust.CheckTree`), checked again before each step, and only once each step has been
   shown exactly and approved (or `--yes` was given). Unclear answers and end of input decline, and only the start of an
-  answer is kept.
+  answer is kept. At a terminal, what was typed before a question is discarded first (`discardTyped`), so it cannot
+  approve a step not yet shown.
 - Setup steps run as argument vectors from the repository root with `HOME` set to the selected home, and on Windows
   `USERPROFILE` too; no shell is added. The home's `.local/bin` is appended to `PATH`, never prepended, and only when it
   passes the ownership rules; on Windows, so are the registry's system and user `PATH` and winget's links directory,
@@ -255,7 +260,8 @@ Like `link.Prepare`, each command checks everything before changing anything, an
 - The data directory, from `--data-dir`, `self --prefix`, `HOMESKILLET_DATA_DIR`, or `~/.local/share/homeskillet` in
   that order, must pass `trust.CheckLocation` and the ownership rules and may not be inside the repository. No link
   target may be inside it.
-- Configuration must be unlinked before the configuration clone is moved.
+- A link to replace because its repository moved must be one the record lists, still naming its recorded source, in a
+  repository directory that no longer exists, and its source's path in the repository must be the entry's.
 
 Files homeskillet parses are read with size limits: 1 MiB for each manifest, 64 KiB for a `build.json`, 4 KiB for
 `update.json`, and, for `update`, 64 KiB for a release's `SHA256SUMS` and 64 MiB for a build; a copy sent

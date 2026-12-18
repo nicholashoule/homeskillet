@@ -159,7 +159,7 @@ func (v *view) links(w io.Writer, command string, plans []link.Plan, applied, fo
 	changed := would(styleGood, styleAttention)
 	switch command {
 	case "unlink":
-		add(would("Unlinked", "Would unlink"), changed, append(byState[link.Linked], byState[link.Orphaned]...), nil)
+		add(would("Unlinked", "Would unlink"), changed, slices.Concat(byState[link.Linked], byState[link.Relink], byState[link.Orphaned]), nil)
 		add(would("Skipped: not homeskillet's links", "Would skip: not homeskillet's links"), styleAttention, byState[link.Conflict], v.conflict)
 	default:
 		conflicts, describe, style := "Conflicts: not homeskillet's links, so never replaced without --force", v.conflict, styleAttention
@@ -183,10 +183,11 @@ func (v *view) links(w io.Writer, command string, plans []link.Plan, applied, fo
 			removed, style = "Orphaned: no longer in the repository; link or unlink removes them", styleAttention
 		}
 		add(removed, style, byState[link.Orphaned], nil)
-		pending := "Would link"
+		pending, moved := "Would link", "Would relink: linked to where the repository was before"
 		if command == "status" {
-			pending = "Not linked yet"
+			pending, moved = "Not linked yet", "To relink: linked to where the repository was before; link updates them"
 		}
+		add(would("Relinked: were linked to where the repository was before", moved), changed, byState[link.Relink], nil)
 		add(would("Linked", pending), changed, byState[link.Missing], nil)
 		// Links already in place are listed too, so every file in the
 		// repository is accounted for, whatever the command did.
@@ -228,9 +229,10 @@ func (v *view) closing(command string, byState map[link.State][]link.Plan, appli
 // their shell load what was linked has not run. It is "" when no step is
 // pending, or when the steps cannot be checked, which setup itself reports.
 // remembered marks a repository taken from the record, as setup takes it too.
-// data is the data directory, with the record of steps with inputs.
-func nextSetup(steps []config.Step, repo, home, data string, remembered bool) string {
-	plans, err := setup.Prepare(steps, repo, home, data)
+// data is the data directory, with the record of steps with inputs, and from
+// where repo's files are read (see invocation.from).
+func nextSetup(steps []config.Step, from, repo, home, data string, remembered bool) string {
+	plans, err := setup.PrepareFrom(steps, from, repo, home, data)
 	if err != nil {
 		return ""
 	}
@@ -333,8 +335,9 @@ func (v *view) doneSteps(w io.Writer, plans []setup.Plan) error {
 // step that turned out done during the run, after an earlier step did its
 // work, is said so, and each step that is offered or skipped gets a line. A
 // step that ran gets none: its own output, just above, says what it did,
-// and a line after it would only repeat that. Steps done before the run were
-// listed by doneSteps and are not repeated.
+// and a line after it would only repeat that, unless it did not make what it
+// should, which its output cannot know. Steps done before the run were listed
+// by doneSteps and are not repeated.
 func (v *view) stepReporter(w io.Writer, plans []setup.Plan) func(outcome string, plan setup.Plan) error {
 	listed := map[string]bool{}
 	for i := range plans {
@@ -349,7 +352,9 @@ func (v *view) stepReporter(w io.Writer, plans []setup.Plan) func(outcome string
 		case outcome == string(setup.Done) && listed[plan.Step.Name]:
 		case outcome == string(setup.Done):
 			_, err = fmt.Fprintf(w, "%s %s  (%s, by an earlier step)\n", paint(v.color, styleGood, "done    "), plan.Step.Name, setup.Detail(plan))
+		case outcome == "ran" && plan.Missing == "":
 		case outcome == "ran":
+			_, err = fmt.Fprintf(w, "%s %s\n", paint(v.color, styleAttention, fmt.Sprintf("%-8s", "note")), setup.MissingNote(plan))
 		case outcome == string(setup.Pending):
 			// A blank line sets each step apart from the output of the one
 			// before it.
@@ -437,7 +442,7 @@ func summary(command string, byState map[link.State][]link.Plan, applied, force,
 		blocking += conflicts
 	}
 	if command == "unlink" {
-		unlinked := count(link.Linked, link.Orphaned)
+		unlinked := count(link.Linked, link.Relink, link.Orphaned)
 		switch {
 		case unlinked+conflicts == 0:
 			return "Nothing to unlink."
@@ -457,8 +462,8 @@ func summary(command string, byState map[link.State][]link.Plan, applied, force,
 		}
 		return paint(color, styleAttention, "link would change nothing until these are resolved.") + " " + fix
 	}
-	linked, removed := count(link.Missing), count(link.Orphaned)
-	if linked+replaced+removed == 0 {
+	linked, relinked, removed := count(link.Missing), count(link.Relink), count(link.Orphaned)
+	if linked+relinked+replaced+removed == 0 {
 		switch {
 		case already == 0:
 			return "Nothing to link."
@@ -471,14 +476,14 @@ func summary(command string, byState map[link.State][]link.Plan, applied, force,
 		}
 	}
 	if applied {
-		text := paint(color, styleGood, "Done:") + " " + list(counted(linked, "%d linked"), counted(replaced, "%d replaced (originals in the backup)"),
+		text := paint(color, styleGood, "Done:") + " " + list(counted(linked, "%d linked"), counted(relinked, "%d relinked"), counted(replaced, "%d replaced (originals in the backup)"),
 			counted(removed, "%d removed"))
 		if already > 0 {
 			text += fmt.Sprintf("; %d already linked", already)
 		}
 		return text + "."
 	}
-	would := list(counted(linked, "link %d"), counted(replaced, "replace %d"), counted(removed, "remove %d"))
+	would := list(counted(linked, "link %d"), counted(relinked, "relink %d"), counted(replaced, "replace %d"), counted(removed, "remove %d"))
 	if command == "status" {
 		return paint(color, styleAttention, "homeskillet link would "+would+".")
 	}

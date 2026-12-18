@@ -1,5 +1,6 @@
 // Tests of the parts of wsl on Windows that need no WSL: reading a release's
-// SHA256SUMS, and refusing a --from file that is not a Linux build.
+// SHA256SUMS, saying how a copy differs from its clone, and refusing a --from
+// file that is not a Linux build.
 
 package cli
 
@@ -24,6 +25,34 @@ func TestChecksum(t *testing.T) {
 		if got := checksum(sums, name); got != want {
 			t.Errorf("checksum(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// TestExistingCopy checks what status and a dry run say of a copy that differs
+// from its clone: how, which files, and what the output after it shows.
+func TestExistingCopy(t *testing.T) {
+	const copied = "/home/you/.local/share/homeskillet/mirrors/dotfiles-1"
+	for _, test := range []struct {
+		compared   string
+		previewing bool
+		want       string
+	}{
+		{"0 0 0 " + copied, true, ""},
+		{"1 1 1 " + copied + "\nadded home/.new\nchanged home/.old name\nremoved home/.gone", false,
+			"homeskillet: the copy of C:\\dotfiles in Ubuntu differs from it (1 added, 1 changed, 1 removed); homeskillet wsl link updates it\n" +
+				"  added    home/.new\n  changed  home/.old name\n  removed  home/.gone\n"},
+		{"3 0 0 " + copied + "\nadded home/.new", true,
+			"homeskillet: the copy of C:\\dotfiles in Ubuntu differs from it (3 added, 0 changed, 0 removed); this shows what would happen once it is updated\n" +
+				"  added    home/.new\n  and 2 more\n"},
+	} {
+		var said strings.Builder
+		got, differs, err := existingCopy(test.compared, `C:\dotfiles`, "Ubuntu", test.previewing, &said)
+		if err != nil || got != copied || differs != (test.want != "") || said.String() != test.want {
+			t.Errorf("%q: %q, %v, %v, saying\n%swant\n%s", test.compared, got, differs, err, said.String(), test.want)
+		}
+	}
+	if _, _, err := existingCopy("garbled", `C:\dotfiles`, "Ubuntu", false, new(strings.Builder)); err == nil {
+		t.Error("garbled counts accepted")
 	}
 }
 

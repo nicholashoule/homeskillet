@@ -28,6 +28,13 @@ import (
 	"github.com/nicholashoule/homeskillet/internal/wsl"
 )
 
+// hasDistribution reports whether WSL has a distribution, without starting
+// it. It is a variable so that tests do not depend on the machine's.
+var hasDistribution = func() bool {
+	_, err := wsl.Open("")
+	return err == nil
+}
+
 // errStopped stops a copy being sent once the distribution has stopped
 // reading it.
 var errStopped = errors.New("the distribution stopped reading the copy")
@@ -52,16 +59,16 @@ func runWSL(ctx context.Context, inv invocation, input io.Reader, output, diagno
 	if err != nil {
 		return err
 	}
-	repo := inDistribution(inv.repo)
+	args := []string{inv.sub, inDistribution(inv.repo)}
 	if !linuxPath(inv.repo) {
-		copied, cleanup, err := copyRepository(ctx, runner, command, inv, diagnostics)
+		onCopy, cleanup, err := copyRepository(ctx, runner, command, inv, diagnostics)
 		if err != nil {
 			return err
 		}
 		defer cleanup()
-		repo = copied
+		args = onCopy
 	}
-	args := append([]string{command, inv.sub, repo}, inv.wsl.forward...)
+	args = append(append([]string{command}, args...), inv.wsl.forward...)
 	return ranInWSL(runner.Run(ctx, input, output, diagnostics, args...))
 }
 
@@ -71,7 +78,7 @@ func runWSL(ctx context.Context, inv invocation, input io.Reader, output, diagno
 func ranInWSL(err error) error {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return reportedError{err}
+		return sameStatus(exit)
 	}
 	return err
 }
@@ -122,24 +129,27 @@ func shownCommand(command string) string {
 }
 
 // copyRepository copies the Windows clone inv names into the distribution,
-// after the checks every other command makes of a repository, and returns
-// where the copy is there, and what removes it afterward if it is temporary.
+// after the checks every other command makes of a repository, and returns the
+// words that run inv's command on the copy there, and what removes the copy
+// afterward if it is temporary.
 //
 // link, unlink, and setup bring the copy in the data directory up to date
-// first. status and dry runs change nothing: they use that copy as it is,
-// saying so when it differs from the clone, since links lead into it, or a
-// temporary copy when there is none yet.
-func copyRepository(ctx context.Context, runner wsl.Runner, command string, inv invocation, diagnostics io.Writer) (string, func(), error) {
+// first. status and dry runs change nothing. status reports on that copy as it
+// is, since links lead into it, saying so when it differs from the clone. A
+// dry run must show what the command itself would do, after its update, so
+// when the two differ it reads a temporary copy of the clone in that copy's
+// place (see previewCommand). With no copy yet, both use a temporary one.
+func copyRepository(ctx context.Context, runner wsl.Runner, command string, inv invocation, diagnostics io.Writer) ([]string, func(), error) {
 	none := func() {}
 	repo, err := windowsRepository(inv, runner.Distribution())
 	if err != nil {
-		return "", none, err
+		return nil, none, err
 	}
 	if err := trust.CheckRepository(repo); err != nil {
-		return "", none, err
+		return nil, none, err
 	}
 	if _, err := config.Load(repo); err != nil {
-		return "", none, err
+		return nil, none, err
 	}
 	send := func(mode string, operands ...string) (string, error) {
 		args := append(append([]string{command, mirrorCommand, mode, mirrorName(repo)}, operands...), mirrorOptions(inv)...)
@@ -148,28 +158,34 @@ func copyRepository(ctx context.Context, runner wsl.Runner, command string, inv 
 	if inv.sub != "status" && !inv.dryRun {
 		updated, err := send("update", repo)
 		if err != nil {
-			return "", none, err
+			return nil, none, err
 		}
 		copied, err := reportUpdate(updated, repo, runner.Distribution(), diagnostics, inv.quiet)
-		return copied, none, err
+		return []string{inv.sub, copied}, none, err
 	}
 	compared, err := send("compare")
 	if err != nil {
-		return "", none, err
+		return nil, none, err
 	}
+	var preview []string
 	if compared != "none" {
-		return existingCopy(compared, repo, runner.Distribution(), diagnostics)
+		previewing := inv.sub != "status"
+		copied, differs, err := existingCopy(compared, repo, runner.Distribution(), previewing, diagnostics)
+		if err != nil || !differs || !previewing {
+			return []string{inv.sub, copied}, none, err
+		}
+		preview = []string{previewCommand, copied}
 	}
 	copied, err := send("temporary")
 	if err != nil {
-		return "", none, err
+		return nil, none, err
 	}
 	// Only the directory runMirror made, never a path that merely came back.
 	dir := path.Dir(copied)
 	if !path.IsAbs(dir) || !strings.HasPrefix(path.Base(dir), "homeskillet-mirror-") {
-		return "", none, fmt.Errorf("the temporary copy is at %q, not where it should be", copied)
+		return nil, none, fmt.Errorf("the temporary copy is at %q, not where it should be", copied)
 	}
-	return copied, func() { _, _ = runner.Output(context.WithoutCancel(ctx), nil, "rm", "-rf", "--", dir) }, nil
+	return append(preview, inv.sub, copied), func() { _, _ = runner.Output(context.WithoutCancel(ctx), nil, "rm", "-rf", "--", dir) }, nil
 }
 
 // windowsRepository returns the Windows clone wsl copies, canonical and in a
@@ -225,19 +241,35 @@ func copyCounts(line, distribution string) (counts [3]int, copied string, err er
 }
 
 // existingCopy reads what comparing the clone with its copy found, says when
-// the two differ, and returns the copy.
-func existingCopy(compared, repo, distribution string, diagnostics io.Writer) (string, func(), error) {
-	counts, copied, err := copyCounts(compared, distribution)
+// the two differ, and how, and returns the copy and whether they do.
+// previewing says a dry run is about to read the clone instead.
+func existingCopy(compared, repo, distribution string, previewing bool, diagnostics io.Writer) (copied string, differs bool, err error) {
+	found, named, _ := strings.Cut(compared, "\n")
+	counts, copied, err := copyCounts(found, distribution)
 	if err != nil {
-		return "", nil, err
+		return "", false, err
 	}
-	if counts[0]+counts[1]+counts[2] > 0 {
-		if _, err := fmt.Fprintf(diagnostics, "homeskillet: the copy of %s in %s differs from it (%d added, %d changed, %d removed); homeskillet wsl link updates it\n",
-			displayPath(repo), distribution, counts[0], counts[1], counts[2]); err != nil {
-			return "", nil, err
-		}
+	total := counts[0] + counts[1] + counts[2]
+	if total == 0 {
+		return copied, false, nil
 	}
-	return copied, func() {}, nil
+	advice := "homeskillet wsl link updates it"
+	if previewing {
+		advice = "this shows what would happen once it is updated"
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "homeskillet: the copy of %s in %s differs from it (%d added, %d changed, %d removed); %s\n",
+		displayPath(repo), distribution, counts[0], counts[1], counts[2], advice)
+	for line := range strings.Lines(named) {
+		what, name, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		fmt.Fprintf(&text, "  %-8s %s\n", what, name)
+		total--
+	}
+	if named != "" && total > 0 {
+		fmt.Fprintf(&text, "  and %d more\n", total)
+	}
+	_, err = io.WriteString(diagnostics, text.String())
+	return copied, true, err
 }
 
 // reportUpdate reads what updating the copy did, "new path" for a first copy
@@ -355,13 +387,29 @@ func installWSL(ctx context.Context, runner wsl.Runner, inv invocation, output, 
 	if err != nil {
 		return err
 	}
-	if _, err := io.WriteString(output, installNotes(installed, runner.Distribution())); err != nil || inv.dryRun {
+	notes := installNotes(installed, runner.Distribution(), func(dir string) bool { return onShellPath(ctx, runner, dir) })
+	if _, err := io.WriteString(output, notes); err != nil || inv.dryRun {
 		return err
 	}
 	if err := selectInstalled(ctx, runner, file, current, inv, output, diagnostics); err != nil {
 		return err
 	}
 	return recordWindowsBuild(ctx, runner, file, inv)
+}
+
+// onShellPath reports whether the user's own shell in the distribution has dir
+// on PATH, by starting it as a terminal does, so that it reads the startup
+// files a terminal's shell reads, and asking for its PATH. A startup file that
+// waits for an answer gets none and is stopped after a few seconds. A shell
+// that cannot be asked, for that reason or any other, counts as not having it.
+func onShellPath(ctx context.Context, runner wsl.Runner, dir string) bool {
+	shell, err := runner.Output(ctx, nil, "printenv", "SHELL")
+	shell = strings.TrimSpace(shell)
+	if err != nil || !path.IsAbs(shell) || !config.Printable(shell) {
+		return false
+	}
+	output, err := runner.Output(ctx, nil, "timeout", "--kill-after=1", "10", shell, "-l", "-i", "-c", "printenv PATH")
+	return err == nil && hasDirectory(output, dir)
 }
 
 // recordWindowsBuild records in the distribution the Windows build that

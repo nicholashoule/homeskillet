@@ -72,13 +72,15 @@ a first install.
 
 `update` asks GitHub which release is newest, downloads the release's `SHA256SUMS` and the binary for this machine into
 a private directory under the [data directory](#data-directory), checks the binary against the listed SHA-256, checks
-that it reports that version, and then runs its `self install` with the same `--home`, `--prefix`, and `--data-dir`,
-so the new version records its own build details and the version you had stays installed (see [Versions and
+that it reports that version, and then runs its `self install` with the same `--home`, `--prefix`, and `--data-dir`, so
+the new version records its own build details and the version you had stays installed (see [Versions and
 Updates](#versions-and-updates)). When what runs has changed, `update` ends by naming the command that runs the old
 version again; `use previous` does the same whenever the old version was the latest. The download comes only from this
 project's releases on GitHub, over HTTPS, with the system's own `curl` and hashing tool at their fixed paths
 ([safety.md](safety.md#updating)). A version that is already installed is left as it is, so `update` is safe to run as
-often as you like, and a `--dry-run` downloads and checks without running or installing anything.
+often as you like, and a `--dry-run` downloads and checks without running or installing anything. On Windows,
+homeskillet in a WSL distribution is an installation of its own, so where there is one, an update ends by naming
+`homeskillet wsl install`, which puts the same version there.
 
 At a terminal, `status`, `link`, `unlink`, and `setup` end with one line when a newer release is available, such as
 `Note: v0.3.1 is available; homeskillet update installs it`. It is meant to stay out of the way:

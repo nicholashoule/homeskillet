@@ -187,7 +187,7 @@ Register-ArgumentCompleter -Native -CommandName homeskillet, homeskillet.exe -Sc
 func writeCompletion(shell string, output io.Writer) error {
 	script, ok := completionScripts[shell]
 	if !ok {
-		return fmt.Errorf("no completion for %q; use %s", shell, strings.Join(slices.Sorted(maps.Keys(completionScripts)), " or "))
+		return usageError{fmt.Errorf("no completion for %q; use %s", shell, strings.Join(slices.Sorted(maps.Keys(completionScripts)), " or "))}
 	}
 	_, err := io.WriteString(output, script)
 	return err

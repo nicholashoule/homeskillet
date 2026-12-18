@@ -580,6 +580,11 @@ func TestUpdateForAPerson(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("TMPDIR", t.TempDir())
 	useDownloader(t, stubRelease(t, "v9.9.9", filepath.Join(t.TempDir(), "install.log")))
+	// With a WSL distribution, an update ends by saying how to update it too.
+	here := hasDistribution
+	t.Cleanup(func() { hasDistribution = here })
+	hasDistribution = func() bool { return true }
+	const alsoInWSL = "if you use homeskillet in WSL too, homeskillet wsl install puts this version there, as homeskillet wsl needs\n"
 	layout, err := selfLayout(invocation{}, home)
 	if err != nil {
 		t.Fatal(err)
@@ -595,7 +600,12 @@ func TestUpdateForAPerson(t *testing.T) {
 	output.Reset()
 	inv.dryRun = false
 	if err := update(context.Background(), inv, layout, home, &output, io.Discard, true); err != nil ||
-		!strings.HasPrefix(output.String(), "Installed v9.9.9 from GitHub, checked against its SHA256SUMS.\n") || strings.Contains(output.String(), "\t") {
+		!strings.HasPrefix(output.String(), "Installed v9.9.9 from GitHub, checked against its SHA256SUMS.\n") || strings.Contains(output.String(), "\t") ||
+		!strings.HasSuffix(output.String(), "\nNote: "+alsoInWSL) {
 		t.Errorf("update: %q, %v", output.String(), err)
+	}
+	output.Reset()
+	if err := update(context.Background(), inv, layout, home, &output, io.Discard, false); err != nil || !strings.HasSuffix(output.String(), "\nnote\t"+alsoInWSL) {
+		t.Errorf("update for a script: %q, %v", output.String(), err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -140,11 +141,13 @@ type invocation struct {
 // wslOptions are the wsl command's own: the distribution (--distribution,
 // default WSL's own), the Linux build to install (--from), and the
 // arguments passed on to homeskillet in the distribution after the
-// repository.
+// repository. previewOf is previewCommand's, in the distribution: the copy
+// the repository stands in for.
 type wslOptions struct {
 	distribution string
 	from         string
 	forward      []string
+	previewOf    string
 }
 
 // Run executes one homeskillet command. args excludes the program name. input
@@ -173,7 +176,13 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	if diagnostics == nil {
 		diagnostics = io.Discard
 	}
-	inv, err := parse(args, output)
+	// Only help is written while parsing, and failing to write it is no
+	// mistake in the command line.
+	helped := &tracked{Writer: output}
+	inv, err := parse(args, helped)
+	if err != nil && !helped.failed {
+		return usageError{err}
+	}
 	if err != nil || inv.command == "" {
 		return err
 	}
@@ -251,6 +260,13 @@ func runWithHome(ctx context.Context, inv invocation, home string, input io.Read
 		return err
 	}
 	repo, manifest, remembered, err := openRepository(inv, home)
+	// After setup, a bare word names a step, so a repository named by one was
+	// not opened; say how to name it.
+	if err != nil && inv.command == "setup" && !inv.repoGiven && len(inv.names) > 0 {
+		if advice := asPath(inv.names[0]); advice != "" {
+			err = fmt.Errorf("%w%s", err, advice)
+		}
+	}
 	// homeskillet alone, with nothing to act on, is someone finding out
 	// what it does, often just after downloading it: a person gets how to
 	// start rather than an error, and a script still gets the error.
@@ -261,6 +277,7 @@ func runWithHome(ctx context.Context, inv invocation, home string, input io.Read
 	if err != nil {
 		return err
 	}
+	from, repo := inv.from(repo)
 	platform, err := choosePlatform(inv)
 	if err != nil {
 		return err
@@ -286,7 +303,7 @@ func runWithHome(ctx context.Context, inv invocation, home string, input io.Read
 		if steps, err = selectSteps(inv.names, steps, manifest.Setup, repo, platform); err != nil {
 			return err
 		}
-		return runSetup(ctx, steps, repo, home, inv.dryRun, setup.Options{
+		return runSetup(ctx, steps, from, inv.dryRun, setup.Options{
 			Repo: repo, Home: home, Data: data, Again: len(inv.names) > 0, Yes: inv.yes, Input: input, Output: output, Errors: diagnostics,
 		}, v)
 	}
@@ -294,9 +311,9 @@ func runWithHome(ctx context.Context, inv invocation, home string, input io.Read
 	// steps waiting, such as the one that makes their shell load what was
 	// linked, so the view says what to run next.
 	if v != nil && (inv.command == "link" || inv.command == "status") && len(steps) > 0 {
-		v.next = nextSetup(steps, repo, home, data, remembered)
+		v.next = nextSetup(steps, from, repo, home, data, remembered)
 	}
-	return runLinks(inv, files, repo, home, data, output, diagnostics, v)
+	return runLinks(inv, files, reading{from: from, repo: repo}, home, data, output, diagnostics, v)
 }
 
 // runApart runs the commands that do not act on a repository and a home
@@ -494,7 +511,25 @@ func parse(args []string, output io.Writer) (invocation, error) {
 	case inv.sub == "use" && inv.operand == "" || inv.sub == "remove" && len(inv.names) == 0:
 		return invocation{}, missingVersion(inv)
 	}
-	return inv, nil
+	return inv, checkValues(inv)
+}
+
+// checkValues returns why an option's value is one it cannot take, or nil.
+// The commands read these values themselves, but only once they have looked
+// at the repository and the home, and a mistake in the command line should be
+// reported as one whatever is there.
+func checkValues(inv invocation) error {
+	if inv.platform != "" {
+		if _, err := config.ParsePlatform(inv.platform); err != nil {
+			return fmt.Errorf("--platform: %w", err)
+		}
+	}
+	if inv.olderThan != "" {
+		if _, err := parseAge(inv.olderThan); err != nil {
+			return fmt.Errorf("--older-than: %w", err)
+		}
+	}
+	return nil
 }
 
 // flagError writes the help that --help asks for, the overview when no
@@ -616,10 +651,17 @@ func unknownCommand(word string) error {
 	if near := nearestCommand(word); near != "" {
 		message = fmt.Sprintf("'%s' is not a command; did you mean '%s'?", shown, near)
 	}
+	return errors.New(message + asPath(word))
+}
+
+// asPath returns a line of advice on naming the directory word, when there is
+// one here, as a repository, since a bare word is never read as one (see
+// isPath), or else "".
+func asPath(word string) string {
 	if info, err := os.Stat(word); err == nil && info.IsDir() && config.Printable(word) { //nolint:gosec // G703: only whether a directory by the typed name exists, to word the error; nothing is read or acted on
-		message += fmt.Sprintf("\n  for the repository in %s, write it as a path: ./%s", word, word)
+		return fmt.Sprintf("\n  for the repository in %s, write it as a path: ./%s", word, word)
 	}
-	return errors.New(message)
+	return ""
 }
 
 // nearestCommand returns the command word is most likely a typo of: the one
@@ -691,6 +733,9 @@ func parseHidden(args []string) (invocation, bool, error) {
 		return invocation{command: completeCommand, names: args[1:]}, true, nil
 	case mirrorCommand:
 		inv, err := parseMirror(args[1:])
+		return inv, true, err
+	case previewCommand:
+		inv, err := parsePreview(args[1:])
 		return inv, true, err
 	case windowsBuildCommand:
 		inv, err := parseWindowsBuild(args[1:])
@@ -838,6 +883,11 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 	if data, dataErr := dataDir(inv, home); dataErr == nil {
 		recorded, _ = link.Repositories(data, home)
 	}
+	// One that is gone is no choice while another is there, as when a
+	// repository that moved left a link its new place no longer declares.
+	if there := slices.DeleteFunc(slices.Clone(recorded), gone); len(there) > 0 {
+		recorded = there
+	}
 	// Advice names homeskillet as it was run, so that it works as written
 	// before homeskillet is installed, when the first run is the download,
 	// and each repository ready to paste. Naming it searches PATH, so it is
@@ -862,6 +912,10 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 			"  nothing is linked yet: clone your dotfiles repository and name the clone, or start one with %s init /path/to/dotfiles",
 			err, self, inv.command, self)}
 	case 1:
+		if gone(recorded[0]) {
+			return "", config.Manifest{}, false, fmt.Errorf("the repository linked into %s before, %s, is no longer there\n"+
+				"  if it moved, link it from its new place, which updates the links: %s link /path/to/dotfiles", home, recorded[0], selfName())
+		}
 		repo, manifest, err = loadRepository(recorded[0])
 		if err != nil {
 			return "", config.Manifest{}, false, fmt.Errorf("the repository linked into %s before: %w", home, err)
@@ -877,12 +931,18 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 	return "", config.Manifest{}, false, fmt.Errorf("%w%s", err, choices.String())
 }
 
+// gone reports whether nothing is at path, a recorded repository.
+func gone(path string) bool {
+	_, err := os.Lstat(path) //nolint:gosec // G703: only whether a repository the checked record names is there
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // loadRepository resolves path, refuses system locations, and loads the
 // repository there.
 func loadRepository(path string) (string, config.Manifest, error) {
 	repo, err := canonicalDirectory(path)
 	if err != nil {
-		return "", config.Manifest{}, fmt.Errorf("repository: %w", err)
+		return "", config.Manifest{}, noRepository(err)
 	}
 	if err := trust.CheckLocation(repo); err != nil {
 		return "", config.Manifest{}, fmt.Errorf("repository: %w", refusedLocation{err})
@@ -891,25 +951,55 @@ func loadRepository(path string) (string, config.Manifest, error) {
 	return repo, manifest, err
 }
 
+// noRepository returns the error for a repository canonicalDirectory could not
+// find, with how to name one when there is nothing where it was named.
+func noRepository(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("repository: %w\n  name the directory your dotfiles are in, such as ~/dotfiles", err)
+	}
+	return fmt.Errorf("repository: %w", err)
+}
+
 // refusedLocation is a repository trust.CheckLocation refuses, which
 // openRepository may replace with a recorded one.
 type refusedLocation struct{ error }
 
 func (e refusedLocation) Unwrap() error { return e.error }
 
+// reading is the repository a command acts on, repo, and the directory its
+// files are read from, which is repo except for a preview (see
+// invocation.from).
+type reading struct{ from, repo string }
+
+// sources returns plans with each source where it is read from. An orphan's
+// is no longer among the files, so it stays as it is.
+func (r reading) sources(plans []link.Plan) []link.Plan {
+	if r.from == r.repo {
+		return plans
+	}
+	read := slices.Clone(plans)
+	for i := range read {
+		if rel, err := filepath.Rel(r.repo, read[i].Source); err == nil && read[i].State != link.Orphaned {
+			read[i].Source = filepath.Join(r.from, rel)
+		}
+	}
+	return read
+}
+
 // runLinks reports or carries out status, link, or unlink for the files
 // inv.files names, or for every entry when it names none (see matcher). v
 // writes for a person at a terminal; when it is nil, output gets one
 // tab-separated line per entry or change, for scripts, and notes that would
 // break that format go to diagnostics.
-func runLinks(inv invocation, files []config.Entry, repo, home, data string, output, diagnostics io.Writer, v *view) error {
+func runLinks(inv invocation, files []config.Entry, of reading, home, data string, output, diagnostics io.Writer, v *view) error {
+	repo := of.repo
 	unlinking := inv.command == "unlink"
 	names := newMatcher(inv.files, repo, home)
 	var selected func(target, source string) bool
 	if names != nil {
 		selected = names.matches
 	}
-	plans, err := link.PrepareSelected(files, repo, home, data, unlinking, selected)
+	plans, err := link.PrepareFrom(files, of.from, repo, home, data, unlinking, selected)
 	if err != nil {
 		return err
 	}
@@ -919,7 +1009,7 @@ func runLinks(inv invocation, files []config.Entry, repo, home, data string, out
 	// A link a shell would run in place of another command is allowed, but
 	// pointed out before anything changes (see shadowed).
 	if !unlinking {
-		shadows := shadowed(plans, home, inv.force)
+		shadows := shadowed(of.sources(plans), home, inv.force)
 		switch {
 		case v != nil:
 			v.shadows = shadows
@@ -954,7 +1044,7 @@ func runLinks(inv invocation, files []config.Entry, repo, home, data string, out
 	// that out from the first link would leave its directories made, and
 	// under --force files moved, so link asks first, in a dry run too.
 	linking := slices.ContainsFunc(plans, func(plan link.Plan) bool {
-		return plan.State == link.Missing || plan.State == link.Conflict && inv.force
+		return plan.State == link.Missing || plan.State == link.Relink || plan.State == link.Conflict && inv.force
 	})
 	if inv.command == "link" && linking && !blocked {
 		if err := host.CheckSymlinks(); err != nil {
@@ -998,10 +1088,32 @@ func runLinks(inv invocation, files []config.Entry, repo, home, data string, out
 		return errors.Join(err, saveErr)
 	}
 	var reportErr error
-	if v != nil {
+	switch {
+	case v != nil:
 		reportErr = v.links(output, inv.command, plans, true, inv.force, moved)
+	case !inv.quiet:
+		reportErr = reportUnchanged(inv.command, plans, diagnostics)
 	}
 	return errors.Join(reportErr, saveErr)
+}
+
+// reportUnchanged says, for a script's link or unlink that had nothing to do,
+// that it ran and why it printed nothing. The line goes to standard error, so
+// that output keeps to one line per change.
+func reportUnchanged(command string, plans []link.Plan, diagnostics io.Writer) error {
+	idle := link.Linked
+	if command == "unlink" {
+		idle = link.Missing
+	}
+	if slices.ContainsFunc(plans, func(plan link.Plan) bool { return plan.State != idle }) {
+		return nil
+	}
+	text := "nothing to " + command
+	if command == "link" && len(plans) > 0 {
+		text = "nothing to change; " + files(len(plans), "file is", "files are") + " already linked"
+	}
+	_, err := fmt.Fprintln(diagnostics, "homeskillet: "+text)
+	return err
 }
 
 // report prints plans that are only checked, for status, a dry run, or a
@@ -1025,16 +1137,50 @@ func report(inv invocation, plans []link.Plan, blocked bool, output io.Writer, v
 		return err
 	case !blocked:
 		return nil
-	case inv.command == "link" && !inv.dryRun:
-		err = fmt.Errorf("%w; nothing changed", link.ErrBlocked)
-	default:
-		err = fmt.Errorf("link would be %w", link.ErrBlocked)
 	}
+	err = blockedBy(plans, inv.force, inv.command == "link" && !inv.dryRun)
 	// The view's closing line has said why and what to do.
 	if v != nil {
 		err = reportedError{err}
 	}
 	return err
+}
+
+// blockedError is link.ErrBlocked, saying what blocks linking and what to do.
+type blockedError struct{ message string }
+
+func (e blockedError) Error() string { return e.message }
+
+func (blockedError) Unwrap() error { return link.ErrBlocked }
+
+// blockedBy returns the error for plans that block linking: how many of each
+// cause, as the lines above it name each one, and the way past each. tried
+// says link itself was stopped, rather than status or a dry run saying it
+// would be.
+func blockedBy(plans []link.Plan, force, tried bool) error {
+	conflicts, absent := 0, 0
+	for _, plan := range plans {
+		switch {
+		case plan.State == link.NoSource:
+			absent++
+		case plan.State == link.Conflict && !force:
+			conflicts++
+		}
+	}
+	lead, end, again := "link would be stopped by ", "", "link with --force"
+	if tried {
+		lead, end, again = "stopped by ", "; nothing changed", "run it again with --force"
+	}
+	var causes, fixes []string
+	if conflicts > 0 {
+		causes = append(causes, files(conflicts, "conflict"))
+		fixes = append(fixes, "\n  move what is in the way aside, or "+again+", which moves it into a backup")
+	}
+	if absent > 0 {
+		causes = append(causes, files(absent, "source")+" absent from the repository")
+		fixes = append(fixes, "\n  restore what is absent, or take it out of the manifest")
+	}
+	return blockedError{lead + joined(causes, "and") + end + strings.Join(fixes, "")}
 }
 
 // record saves the links plans cover as they now exist (see link.Refresh and
@@ -1151,9 +1297,11 @@ func selectSteps(names []string, applicable, all []config.Step, repo string, pla
 
 // runSetup lists the steps for a dry run, grouped for a person at a terminal
 // (v) or one line each for scripts, or runs them. Steps a person named are
-// offered even when done (see setup.Options.Again), and listed so.
-func runSetup(ctx context.Context, steps []config.Step, repo, home string, dryRun bool, opts setup.Options, v *view) error {
-	plans, err := setup.Prepare(steps, repo, home, opts.Data)
+// offered even when done (see setup.Options.Again), and listed so. The
+// repository is opts.Repo, read from the directory from, which differs from it
+// only in a dry run (see invocation.from).
+func runSetup(ctx context.Context, steps []config.Step, from string, dryRun bool, opts setup.Options, v *view) error {
+	plans, err := setup.PrepareFrom(steps, from, opts.Repo, opts.Home, opts.Data)
 	if err != nil {
 		return err
 	}
@@ -1259,6 +1407,23 @@ func expandHome(path string) (string, error) {
 	return filepath.Join(home, rest), nil
 }
 
+// absentError is the error for a directory that is not there, err, naming it
+// as the person did rather than the system call that did not find it.
+type absentError struct {
+	path string
+	err  error
+}
+
+func (e absentError) Error() string {
+	// Something is there, yet it leads nowhere.
+	if info, err := os.Lstat(e.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return displayPath(e.path) + " is a symlink to something that does not exist"
+	}
+	return displayPath(e.path) + " does not exist"
+}
+
+func (e absentError) Unwrap() error { return e.err }
+
 // canonicalDirectory makes path absolute, with a leading ~ expanded (see
 // expandHome), and resolves its symlinks. Packages link and trust compare
 // path strings to decide containment and ownership, which is only sound for
@@ -1273,6 +1438,9 @@ func canonicalDirectory(path string) (string, error) {
 		return "", err
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", absentError{path: path, err: err}
+	}
 	if err != nil {
 		return "", err
 	}

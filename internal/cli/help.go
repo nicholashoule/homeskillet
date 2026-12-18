@@ -210,6 +210,7 @@ func overview(color bool) string {
 	writeSections(&b, []helpSection{{"Commands", commandRows}, {"Options most commands take", common}}, color)
 	b.WriteString("\n")
 	wrap(&b, "", "Run "+name("homeskillet help COMMAND")+", or "+name("homeskillet COMMAND --help")+", for a command's arguments and options.")
+	wrap(&b, "", "Exits with 0 when all is well, 1 when something failed or blocks linking, and 2 when the command line is wrong.")
 	// The details the descriptions leave out, such as how to load a
 	// completion script or turn off the update note, are in the docs. Help
 	// names the repository, not a page in it: a released binary keeps its
@@ -246,6 +247,11 @@ func commandHelpText(command string, color bool) string {
 		b.WriteString("\n")
 		wrap(&b, "", "Every other option is passed on to homeskillet in the distribution, where it means what it means there: "+
 			"--home names a Linux directory. See "+paint(color, styleName, "homeskillet help status")+" and the others for theirs.")
+	}
+	if command == "update" {
+		b.WriteString("\n")
+		wrap(&b, "", "It updates homeskillet on this system alone. From Windows, "+paint(color, styleName, "homeskillet wsl install")+
+			" then puts the same version in a WSL distribution, which homeskillet wsl needs.")
 	}
 	fmt.Fprintf(&b, "\nIn full: the documentation at %s\n", project)
 	return b.String()

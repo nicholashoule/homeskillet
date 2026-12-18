@@ -436,11 +436,10 @@ acts in a distribution, WSL's default unless `--distribution NAME` names another
   command there run it, as the other `wsl` commands need: following `latest` when it is the newest, which also ends an
   earlier pin, and pinned, with a note saying so, when another build ranks above it, as a clean build ranks above a
   `+dirty` one of the same version ([install.md](install.md#versions-and-updates)). What `wsl.exe` starts reads no shell
-  startup file, so install cannot tell whether your shells there put `~/.local/bin` on `PATH`; its note says what to add
-  if a new shell cannot run `homeskillet`. Last, it records itself there, in `windows-build.json` in the data directory,
-  as the Windows build `wsl` in that distribution hands over to: your installed `homeskillet.exe` when it is the one
-  running, so the record follows the version you choose on Windows, or else the program that ran, such as a development
-  build.
+  startup file, so install starts your shell there once, as a terminal does, and says what to add unless its `PATH` has
+  `~/.local/bin`. Last, it records itself there, in `windows-build.json` in the data directory, as the Windows build
+  `wsl` in that distribution hands over to: your installed `homeskillet.exe` when it is the one running, so the record
+  follows the version you choose on Windows, or else the program that ran, such as a development build.
 - **status, link, unlink, and setup** run the Linux build in the distribution, which must be this version: the one in
   `--home`'s `.local/bin`, if a home is given and has one, as `wsl install --home` puts it there, or else the one in
   your own home there. A repository written `/` or `~` first is a clone there and is used as it is. With none named, it
@@ -453,10 +452,11 @@ acts in a distribution, WSL's default unless `--distribution NAME` names another
   bit Git records. `link`, `unlink`, and `setup` update it first, building the new copy beside the old and swapping it
   in only once all of it has arrived, and say so on standard error every time: copied, updated with how many files were
   added, changed, and removed, or up to date, so a missing line means no update. `status` and `--dry-run` change
-  nothing: they use the copy as it is and say when it differs from the clone, or a temporary copy when there is none
-  yet. Links in WSL point to the copy, so edit the Windows clone, and `homeskillet wsl link` brings the change across.
-  Keep shell scripts with LF line endings, as a `.gitattributes` with `*.sh text eol=lf` does, since the copy has the
-  clone's bytes.
+  nothing, and name the first files that differ from the clone. `status` then reports on the copy as it is, since that
+  is what is linked, and `--dry-run` on what the command would do after updating it, read from a temporary copy, which
+  both use when there is none yet. Links in WSL point to the copy, so edit the Windows clone, and `homeskillet wsl link`
+  brings the change across. Keep shell scripts with LF line endings, as a `.gitattributes` with `*.sh text eol=lf` does,
+  since the copy has the clone's bytes.
 - **Options** other than `--distribution` and `--from` go to homeskillet in the distribution and mean what they mean
   there: `--home` and `--data-dir` name Linux directories, and files and step names after the repository are as for the
   command itself. `--data-dir` also says where the copy is, so give the same one to every `wsl` command; `setup`, which

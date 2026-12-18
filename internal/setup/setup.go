@@ -68,6 +68,10 @@ type Plan struct {
 	// Ran is, for a Done step with inputs, when it last ran with them as they
 	// are now, which output shows when there is nothing to show as Found.
 	Ran time.Time
+	// Missing is, for a step that has just run, what its Creates and Provides
+	// name that is still not there, or "" (see missing). Output says so, since
+	// the step will be offered again although it succeeded.
+	Missing string
 	// fingerprint is, for a step with inputs, its fingerprint as prepared,
 	// recorded once the step succeeds.
 	fingerprint string
@@ -84,18 +88,26 @@ type Plan struct {
 // what a step runs, so a repository without setup steps for this platform,
 // or without a manifest at all, must not fail setup over files it never uses.
 func Prepare(steps []config.Step, repo, home, data string) ([]Plan, error) {
+	return PrepareFrom(steps, repo, repo, home, data)
+}
+
+// PrepareFrom is Prepare for repo as it will be once it holds what from holds
+// now: the checks and the inputs are from's, and the record is repo's. It is
+// for a preview only, since Run runs the steps from repo. from must be
+// absolute with symlinks resolved, as repo must.
+func PrepareFrom(steps []config.Step, from, repo, home, data string) ([]Plan, error) {
 	if len(steps) == 0 {
 		return nil, nil
 	}
-	for _, dir := range []string{repo, home} {
+	for _, dir := range []string{from, repo, home} {
 		if err := trust.CheckLocation(dir); err != nil {
 			return nil, err
 		}
 	}
-	if err := trust.CheckRepository(repo); err != nil {
+	if err := trust.CheckRepository(from); err != nil {
 		return nil, err
 	}
-	if err := trust.CheckTree(repo); err != nil {
+	if err := trust.CheckTree(from); err != nil {
 		return nil, err
 	}
 	// Steps run with HOME set to home and are skipped when their creates
@@ -111,7 +123,7 @@ func Prepare(steps []config.Step, repo, home, data string) ([]Plan, error) {
 	}
 	plans := make([]Plan, 0, len(steps))
 	for i := range steps {
-		plan, err := stepState(steps[i], repo, home, rec)
+		plan, err := stepState(steps[i], from, repo, home, rec)
 		if err != nil {
 			return nil, err
 		}
@@ -128,8 +140,9 @@ func hasInputs(step config.Step) bool {
 // stepState returns step's plan: whether it is done, and if so what shows
 // it. A step with inputs is done only when the record, rec, says it last ran
 // with the fingerprint it has now, and its Creates or Provides, when it has
-// them, also say so.
-func stepState(step config.Step, repo, home string, rec record) (Plan, error) {
+// them, also say so. Its inputs are read from the directory from, which is
+// repo except for a preview (see PrepareFrom).
+func stepState(step config.Step, from, repo, home string, rec record) (Plan, error) {
 	plan := Plan{Step: step, State: Pending}
 	done, found, err := present(step, home)
 	if err != nil {
@@ -141,7 +154,7 @@ func stepState(step config.Step, repo, home string, rec record) (Plan, error) {
 		}
 		return plan, nil
 	}
-	if plan.fingerprint, err = fingerprint(step, repo); err != nil {
+	if plan.fingerprint, err = fingerprint(step, from); err != nil {
 		return Plan{}, fmt.Errorf("setup step %s: %w", step.Name, err)
 	}
 	last, ok := rec.last(home, repo, step.Name)
@@ -213,9 +226,11 @@ type Options struct {
 	Errors io.Writer // each step's stderr
 	// Report receives each step's outcome: Done for a step not offered
 	// because its work exists, Pending just before a step is shown and
-	// offered, "ran", or "skipped" for one declined. A nil Report writes one
-	// tab-separated line per outcome to Output, the form scripts parse; the
-	// CLI's terminal view supplies its own.
+	// offered, "ran", with what the step did not make in Plan.Missing, or
+	// "skipped" for one declined. A nil Report writes one tab-separated line
+	// per outcome to Output, the form scripts parse, and a note after a step
+	// that did not make what it should; the CLI's terminal view supplies its
+	// own.
 	Report func(outcome string, plan Plan) error
 	// builtin marks steps homeskillet itself defines, run by RunBuiltin:
 	// there is no repository to check or run them in, so they run in Home.
@@ -224,6 +239,7 @@ type Options struct {
 
 // report writes outcome for plan the way scripts parse it, one tab-separated
 // line: the outcome, the step's name, and for a Done step what makes it done.
+// A note follows a step that ran without making what it should.
 func report(w io.Writer, outcome string, plan Plan) error {
 	if w == nil {
 		return nil
@@ -231,8 +247,42 @@ func report(w io.Writer, outcome string, plan Plan) error {
 	if outcome == string(Done) {
 		return List(w, plan)
 	}
-	_, err := fmt.Fprintf(w, "%s\t%s\n", outcome, plan.Step.Name)
+	line := outcome + "\t" + plan.Step.Name + "\n"
+	if plan.Missing != "" {
+		line += "note\t" + MissingNote(plan) + "\n"
+	}
+	_, err := io.WriteString(w, line)
 	return err
+}
+
+// MissingNote returns the sentence that says what a step that ran, and
+// succeeded, did not make (see Plan.Missing).
+func MissingNote(plan Plan) string {
+	return plan.Step.Name + " ran, but " + plan.Missing
+}
+
+// missing returns, for MissingNote, what step's Creates and Provides name when
+// neither is there after it ran, as when the manifest names a wrong path, or
+// "" when either is or it has neither.
+func missing(step config.Step, home string) (string, error) {
+	done, _, err := present(step, home)
+	if err != nil || done || step.Creates == "" && step.Provides == "" {
+		return "", err
+	}
+	// An installer may put its program where only a new login's PATH leads.
+	const again, unlessNew = ", so setup will offer it again", " unless a new shell finds it"
+	program := "the program " + step.Provides
+	if step.Creates == "" {
+		return program + " is still not found" + again + unlessNew, nil
+	}
+	path, err := createsPath(step.Creates, home)
+	if err != nil {
+		return "", err
+	}
+	if step.Provides == "" {
+		return printable(path) + " is still missing" + again, nil
+	}
+	return printable(path) + " and " + program + " are still missing" + again + unlessNew, nil
 }
 
 // Run offers each pending step in order and runs the approved ones. A
@@ -272,7 +322,7 @@ func PrepareBuiltin(steps []config.Step, home string) ([]Plan, error) {
 		if hasInputs(steps[i]) || empty {
 			return nil, fmt.Errorf("built-in step %s must have commands, none empty, and no inputs", steps[i].Name)
 		}
-		plan, err := stepState(steps[i], "", home, record{})
+		plan, err := stepState(steps[i], "", "", home, record{})
 		if err != nil {
 			return nil, err
 		}
@@ -312,7 +362,9 @@ type StepError struct {
 	Step string
 	// Builtin marks a step homeskillet defines (see RunBuiltin).
 	Builtin bool
-	Err     error
+	// NotReached names the steps after it that were still to be offered.
+	NotReached []string
+	Err        error
 }
 
 func (e *StepError) Error() string {
@@ -360,7 +412,7 @@ func run(ctx context.Context, plans []Plan, opts Options) error {
 		// that also brings the program a later step provides, or changed
 		// the repository, whose rules every step relies on. Both are checked
 		// again before each step rather than once for the whole run.
-		current, err := stepState(plan.Step, opts.Repo, opts.Home, rec)
+		current, err := stepState(plan.Step, opts.Repo, opts.Repo, opts.Home, rec)
 		if err != nil {
 			return err
 		}
@@ -396,7 +448,13 @@ func run(ctx context.Context, plans []Plan, opts Options) error {
 			}
 		}
 		if err := execute(ctx, plan.Step, opts); err != nil {
-			return &StepError{Step: plan.Step.Name, Builtin: opts.builtin, Err: err}
+			failed := &StepError{Step: plan.Step.Name, Builtin: opts.builtin, Err: err}
+			for j := i + 1; j < len(plans); j++ {
+				if plans[j].State == Pending || opts.Again {
+					failed.NotReached = append(failed.NotReached, plans[j].Step.Name)
+				}
+			}
+			return failed
 		}
 		// The fingerprint taken before the step ran, of what was approved:
 		// inputs changed meanwhile offer it again next time.
@@ -405,7 +463,11 @@ func run(ctx context.Context, plans []Plan, opts Options) error {
 				return fmt.Errorf("setup step %s ran, but recording it failed, so it will be offered again: %w", plan.Step.Name, err)
 			}
 		}
-		if err := opts.Report("ran", *plan); err != nil {
+		ran := *plan
+		if ran.Missing, err = missing(plan.Step, opts.Home); err != nil {
+			return err
+		}
+		if err := opts.Report("ran", ran); err != nil {
 			return err
 		}
 	}
@@ -522,9 +584,16 @@ func confirm(input io.Reader, output io.Writer) (bool, error) {
 // Only "y" or "yes" approves. Anything else, including end of input,
 // declines, so a closed or redirected stdin can never approve by accident.
 // It reads one byte at a time so it never consumes input that belongs to a
-// step run after it.
+// step run after it. At a terminal, only what is typed once question is there
+// answers it: an Enter or y typed while an earlier step still ran would
+// otherwise approve a step nobody had been shown.
 func Confirm(input io.Reader, output io.Writer, question string) (bool, error) {
 	const maxAnswer = 64
+	if file, ok := input.(*os.File); ok {
+		if err := discardTyped(file); err != nil {
+			return false, err
+		}
+	}
 	if _, err := fmt.Fprint(output, question+" [y/N] "); err != nil {
 		return false, err
 	}
