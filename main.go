@@ -26,6 +26,6 @@ func main() {
 		if !cli.Reported(err) {
 			cli.PrintError(os.Stderr, err)
 		}
-		os.Exit(1)
+		os.Exit(cli.ExitStatus(err))
 	}
 }

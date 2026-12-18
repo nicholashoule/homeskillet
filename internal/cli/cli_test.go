@@ -881,7 +881,7 @@ func TestView(t *testing.T) {
 			t.Fatal(err)
 		}
 		var output bytes.Buffer
-		err = runLinks(inv, manifest.Files, repo, home, filepath.Join(home, ".local", "share", "homeskillet"), &output, new(bytes.Buffer), v)
+		err = runLinks(inv, manifest.Files, reading{from: repo, repo: repo}, home, filepath.Join(home, ".local", "share", "homeskillet"), &output, new(bytes.Buffer), v)
 		return output.String(), err
 	}
 	output, err := render("link", repo)
@@ -1150,7 +1150,7 @@ func TestSetupView(t *testing.T) {
 	// line after a step that ran: its own output says what it did.
 	var run bytes.Buffer
 	manifest.Setup[1].Run = config.Commands{{"true"}}
-	err = runSetup(context.Background(), manifest.Setup, repo, home, false, setup.Options{
+	err = runSetup(context.Background(), manifest.Setup, repo, false, setup.Options{
 		Repo: repo, Home: home, Input: strings.NewReader("y\n"), Output: &run, Errors: io.Discard,
 	}, &view{})
 	if err != nil {
@@ -1227,21 +1227,21 @@ func TestNextSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(repo)
-	if next := nextSetup(steps, repo, home, "", false); next != "1 setup step is pending. Run homeskillet setup to review and approve it." {
+	if next := nextSetup(steps, repo, repo, home, "", false); next != "1 setup step is pending. Run homeskillet setup to review and approve it." {
 		t.Fatalf("from the repository: %q", next)
 	}
 	t.Chdir(home)
-	if next := nextSetup(steps, repo, home, "", false); !strings.Contains(next, "Run homeskillet setup "+setup.Quote([]string{repo})+" to review") {
+	if next := nextSetup(steps, repo, repo, home, "", false); !strings.Contains(next, "Run homeskillet setup "+setup.Quote([]string{repo})+" to review") {
 		t.Fatalf("from elsewhere, the repository is not named: %q", next)
 	}
 	// setup falls back to the record as link did.
-	if next := nextSetup(steps, repo, home, "", true); !strings.Contains(next, "Run homeskillet setup to review") {
+	if next := nextSetup(steps, repo, repo, home, "", true); !strings.Contains(next, "Run homeskillet setup to review") {
 		t.Fatalf("from the record, the repository is named: %q", next)
 	}
 	if err := os.WriteFile(filepath.Join(home, "profile"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if next := nextSetup(steps, repo, home, "", false); next != "" {
+	if next := nextSetup(steps, repo, repo, home, "", false); next != "" {
 		t.Fatalf("with every step done: %q", next)
 	}
 	// The view prints it after the closing line, and not when linking is
@@ -1289,5 +1289,123 @@ func TestUnknownCommand(t *testing.T) {
 		if got := editDistance(a, b); got != want {
 			t.Errorf("editDistance(%q, %q) = %d, want %d", a, b, got, want)
 		}
+	}
+}
+
+// TestMovedRepository moves a linked repository and follows what a person
+// does next: run a command without naming it, name it as a step, and link it
+// from its new place, which updates its links.
+func TestMovedRepository(t *testing.T) {
+	requireSymlinks(t)
+	repo, home := repository(t, "home/.bashrc", "home/.config/tool")
+	work := filepath.Join(filepath.Dir(repo), "work")
+	if err := os.Mkdir(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+	run := func(args ...string) (string, error) {
+		var output bytes.Buffer
+		err := Run(context.Background(), append(args, "--home", home), nil, &output, nil)
+		return output.String(), err
+	}
+	if _, err := run("link", repo); err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(work, "moved")
+	if err := os.Rename(repo, moved); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"status", "unlink", "setup"} {
+		if _, err := run(command); err == nil || !strings.Contains(err.Error(), repo+", is no longer there\n  if it moved, link it from its new place") {
+			t.Errorf("%s with the repository gone: %v", command, err)
+		}
+	}
+	if _, err := run("setup", "moved"); err == nil || !strings.HasSuffix(err.Error(), "\n  for the repository in moved, write it as a path: ./moved") {
+		t.Errorf("setup naming a directory: %v", err)
+	}
+	target := filepath.Join(home, ".bashrc")
+	source := filepath.Join(moved, "home", ".bashrc")
+	for _, args := range [][]string{{"status", moved}, {"link", moved, "--dry-run"}} {
+		if output, err := run(args...); err != nil || !strings.Contains(output, "relink\t"+target+" -> "+source+"\n") {
+			t.Errorf("%q: %v\n%s", args, err, output)
+		}
+	}
+	if output, err := run("link", moved); err != nil || !strings.Contains(output, "linked\t"+target+" -> "+source+"\n") || strings.Contains(output, "moved\t") {
+		t.Fatalf("link: %v\n%s", err, output)
+	}
+	if output, err := run("status"); err != nil || strings.Count(output, "linked\t") != 2 {
+		t.Fatalf("status afterward: %v\n%s", err, output)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".local", "share", "homeskillet", link.BackupDir)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a dead link was backed up: %v", err)
+	}
+}
+
+// TestUnchanged checks that link and unlink with nothing to do say so on
+// standard error, unless --quiet, and print nothing for a script to parse.
+func TestUnchanged(t *testing.T) {
+	requireSymlinks(t)
+	repo, home := repository(t, "home/.bashrc", "home/.vimrc")
+	for _, test := range []struct {
+		args []string
+		said string
+	}{
+		{[]string{"link"}, ""},
+		{[]string{"link"}, "homeskillet: nothing to change; 2 files are already linked\n"},
+		{[]string{"link", "--quiet"}, ""},
+		{[]string{"unlink"}, ""},
+		{[]string{"unlink"}, "homeskillet: nothing to unlink\n"},
+	} {
+		var output, diagnostics bytes.Buffer
+		if err := Run(context.Background(), append(test.args, "--repo", repo, "--home", home), nil, &output, &diagnostics); err != nil {
+			t.Fatal(err)
+		}
+		if diagnostics.String() != test.said || test.said != "" && output.Len() > 0 {
+			t.Errorf("%q: output %q, and said %q; want %q", test.args, output.String(), diagnostics.String(), test.said)
+		}
+	}
+}
+
+func TestBlockedBy(t *testing.T) {
+	plans := []link.Plan{{State: link.Conflict}, {State: link.NoSource}, {State: link.Linked}, {State: link.Conflict}}
+	const move, restore = "\n  move what is in the way aside, or run it again with --force, which moves it into a backup", "\n  restore what is absent, or take it out of the manifest"
+	for _, test := range []struct {
+		plans        []link.Plan
+		force, tried bool
+		want         string
+	}{
+		{plans[:1], false, true, "stopped by 1 conflict; nothing changed" + move},
+		{plans[1:3], false, false, "link would be stopped by 1 source absent from the repository" + restore},
+		{plans, false, true, "stopped by 2 conflicts and 1 source absent from the repository; nothing changed" + move + restore},
+		{plans[:1], false, false, "link would be stopped by 1 conflict\n  move what is in the way aside, or link with --force, which moves it into a backup"},
+		{plans, true, true, "stopped by 1 source absent from the repository; nothing changed" + restore},
+	} {
+		if err := blockedBy(test.plans, test.force, test.tried); err.Error() != test.want || !errors.Is(err, link.ErrBlocked) {
+			t.Errorf("got %q, want %q", err, test.want)
+		}
+	}
+}
+
+// TestAbsentRepository checks that a repository that is not there is named as
+// it was given, without the system call that did not find it.
+func TestAbsentRepository(t *testing.T) {
+	root, home := repository(t)
+	t.Chdir(root)
+	for _, command := range []string{"link", "status", "check"} {
+		var output bytes.Buffer
+		err := Run(context.Background(), []string{command, "./none"}, nil, &output, &output)
+		if want := "repository: ./none does not exist\n  name the directory your dotfiles are in, such as ~/dotfiles"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: got %v, want %s", command, err, want)
+		}
+	}
+	if err := Run(context.Background(), []string{"status", root, "--home", filepath.Join(home, "none")}, nil, nil, nil); err == nil || err.Error() != "home: "+filepath.Join(home, "none")+" does not exist" {
+		t.Errorf("home: %v", err)
+	}
+	requireSymlinks(t)
+	if err := os.Symlink(filepath.Join(root, "none"), "dangling"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canonicalDirectory("dangling"); err == nil || err.Error() != "dangling is a symlink to something that does not exist" {
+		t.Errorf("dangling symlink: %v", err)
 	}
 }

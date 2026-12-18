@@ -154,8 +154,9 @@ func Refresh(plans []Plan) ([]Plan, error) {
 // targets are kept, so a partial run never forgets links it left alone.
 // Other repositories and homes are always kept, even homes that do not exist
 // now: one on an unmounted volume looks no different from one deleted, and
-// forgetting its links would leave them unrecognized as homeskillet's. When
-// nothing is left, the record file is removed.
+// forgetting its links would leave them unrecognized as homeskillet's. Only a
+// link that now leads to repo is no longer another repository's, as after
+// Relink or link --force. When nothing is left, the record file is removed.
 func Save(repo, home, data string, plans []Plan, scoped bool) error {
 	path := RecordPath(data)
 	if err := trust.CheckCreatable(data); err != nil {
@@ -190,6 +191,14 @@ func Save(repo, home, data string, plans []Plan, scoped bool) error {
 			return err
 		}
 		links = append(links, recorded{Target: target, Source: plan.Source})
+		for other, theirs := range repos {
+			theirs = slices.DeleteFunc(theirs, func(link recorded) bool {
+				return other != repo && trust.PathKey(filepath.Join(home, link.Target)) == trust.PathKey(plan.Target)
+			})
+			if repos[other] = theirs; len(theirs) == 0 {
+				delete(repos, other)
+			}
+		}
 	}
 	delete(repos, repo)
 	if len(links) > 0 {
@@ -231,18 +240,49 @@ func Repositories(data, home string) ([]string, error) {
 	return slices.Sorted(maps.Keys(rec.Homes[home])), nil
 }
 
-// orphans returns an Orphaned plan for each link the record in data says repo
-// made in home whose target is not among declared, the targets of the
+// moved holds what the record says of the repositories that are gone, by the
+// directory each was in: its links in one home.
+type moved map[string][]recorded
+
+// movedLinks returns the links in repos, one home's part of the record, of
+// every repository other than repo that is no longer there. One that cannot be
+// looked at, as on a drive that does not answer, counts as there.
+func movedLinks(repos map[string][]recorded, repo string) moved {
+	gone := moved{}
+	for other, links := range repos {
+		if _, err := os.Lstat(other); other != repo && errors.Is(err, fs.ErrNotExist) {
+			gone[other] = links
+		}
+	}
+	return gone
+}
+
+// made reports whether target is still a link one of the repositories made to
+// source, a path relative to it. The same file of another place is the only
+// thing taken for a repository that moved: a link to any other file, or one
+// changed since it was recorded, stays a conflict.
+func (m moved) made(target, source string) bool {
+	for repo, links := range m {
+		for _, link := range links {
+			if !trust.SamePath(link.Source, filepath.Join(repo, source)) {
+				continue
+			}
+			if state, err := targetState(link.Source, target); err == nil && state == Linked {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// orphans returns an Orphaned plan for each link rec says repo made in home
+// whose target is not among declared, the targets of the
 // entries repo declares now, and that is still that same link: a symlink
 // naming the recorded source. Anything else now at a recorded target,
 // including nothing or a file the user put there, is no longer homeskillet's
 // and is left out. So is a target whose parent directories have changed into
 // symlinks, which homeskillet never reaches through.
-func orphans(repo, home, data string, declared []string) ([]Plan, error) {
-	rec, err := loadRecord(data)
-	if err != nil {
-		return nil, err
-	}
+func orphans(rec record, repo, home string, declared []string) ([]Plan, error) {
 	isDeclared := make(map[string]bool, len(declared))
 	for _, target := range declared {
 		isDeclared[trust.PathKey(target)] = true

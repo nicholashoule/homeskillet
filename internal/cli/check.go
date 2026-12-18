@@ -11,7 +11,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nicholashoule/homeskillet/internal/config"
@@ -28,7 +30,7 @@ import (
 func runCheck(inv invocation, output io.Writer) error {
 	repo, err := canonicalDirectory(inv.repo)
 	if err != nil {
-		return fmt.Errorf("repository: %w", err)
+		return noRepository(err)
 	}
 	if err := trust.CheckLocation(repo); err != nil {
 		return fmt.Errorf("repository: %w", err)
@@ -36,7 +38,7 @@ func runCheck(inv invocation, output io.Writer) error {
 	manifest, issues := checkRepository(repo)
 	v := newView(output)
 	if v == nil {
-		return checkLines(repo, issues, output)
+		return checkLines(repo, issues, checkNotes(manifest), output)
 	}
 	return v.check(output, repo, manifest, issues)
 }
@@ -84,7 +86,19 @@ func (v *view) check(output io.Writer, repo string, manifest config.Manifest, is
 		if contents == "" {
 			contents = "nothing to link or set up yet"
 		}
-		_, err := fmt.Fprintf(output, "%s%s %s, for %s.\n", text, paint(v.color, styleGood, "Valid:"), contents, platforms)
+		if _, err := io.WriteString(output, text); err != nil {
+			return err
+		}
+		if notes := checkNotes(manifest); len(notes) > 0 {
+			g := group{heading: fmt.Sprintf("Notes (%d)", len(notes))}
+			for _, note := range notes {
+				g.entries = append(g.entries, [2]string{note, ""})
+			}
+			if err := v.writeGroup(output, g); err != nil {
+				return err
+			}
+		}
+		_, err := fmt.Fprintf(output, "%s %s, for %s.\n", paint(v.color, styleGood, "Valid:"), contents, platforms)
 		return err
 	}
 	if _, err := io.WriteString(output, text); err != nil {
@@ -108,7 +122,9 @@ func (v *view) check(output io.Writer, repo string, manifest config.Manifest, is
 // than only this one: where it is and who may change it (see
 // trust.CheckRepository), its manifests (see config.Load), each file they
 // list or home/ holds (see link.CheckSource), and each setup step's inputs
-// (see setup.CheckInput).
+// (see setup.CheckInput). One more the others cannot see: a step that names a
+// file under home/ the repository lacks fails only once it runs, often on a
+// new machine.
 func checkRepository(repo string) (config.Manifest, []error) {
 	var issues []error
 	owned := trust.CheckRepository(repo)
@@ -147,18 +163,58 @@ func checkRepository(repo string) (config.Manifest, []error) {
 				issues = append(issues, fmt.Errorf("setup step %s: %w", step.Name, err))
 			}
 		}
+		for _, name := range absentWords(repo, step) {
+			issues = append(issues, fmt.Errorf("setup step %s: run names %s, but the repository has no such file", step.Name, name))
+		}
 	}
 	return manifest, issues
 }
 
+// absentWords returns the words in step's commands that plainly name a file in
+// the repository, as steps run from its root, yet name nothing there: those
+// that start with home/, once each. A program named without its extension is
+// left to setup, since Windows finds it with one.
+func absentWords(repo string, step *config.Step) []string {
+	var absent []string
+	for _, command := range step.Run {
+		for i, word := range command {
+			name := path.Clean(word)
+			if !strings.HasPrefix(name, config.HomeDir+"/") || i == 0 && path.Ext(name) == "" || slices.Contains(absent, name) {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
+				absent = append(absent, name)
+			}
+		}
+	}
+	return absent
+}
+
+// checkNotes returns what is worth knowing of a valid repository though
+// nothing is wrong with it: each setup step that is never done, which some
+// mean to be, and others are by a creates forgotten.
+func checkNotes(manifest config.Manifest) []string {
+	var notes []string
+	for i := range manifest.Setup {
+		if step := &manifest.Setup[i]; step.Creates == "" && step.Provides == "" && step.Inputs == nil {
+			notes = append(notes, "setup step "+step.Name+" is offered on every run, as it has no creates, provides, or inputs")
+		}
+	}
+	return notes
+}
+
 // checkLines writes check's result for scripts: a line per issue, "issue"
-// and the issue, or else "valid" and the repository.
-func checkLines(repo string, issues []error, output io.Writer) error {
+// and the issue, or else "valid" and the repository, then a line per note.
+func checkLines(repo string, issues []error, notes []string, output io.Writer) error {
+	var text strings.Builder
 	if len(issues) == 0 {
-		_, err := fmt.Fprintf(output, "valid\t%s\n", repo)
+		text.WriteString("valid\t" + repo + "\n")
+		for _, note := range notes {
+			text.WriteString("note\t" + note + "\n")
+		}
+		_, err := io.WriteString(output, text.String())
 		return err
 	}
-	var text strings.Builder
 	for _, issue := range issues {
 		text.WriteString("issue\t" + oneLine(issue) + "\n")
 	}

@@ -23,6 +23,10 @@ import (
 	"github.com/nicholashoule/homeskillet/internal/wsl"
 )
 
+// hasDistribution reports whether WSL has a distribution: none to reach into
+// from Linux or macOS. It is a variable for tests.
+var hasDistribution = func() bool { return false }
+
 // wslpath is WSL's own tool for naming a path as Windows does, where WSL puts
 // it in every distribution.
 const wslpath = "/usr/bin/wslpath"
@@ -79,7 +83,7 @@ func handOff(ctx context.Context, inv invocation, distribution string, input io.
 	switch {
 	case errors.As(err, &exit):
 		// It ran, and has said why it failed.
-		return reportedError{err}
+		return sameStatus(exit)
 	case errors.Is(err, syscall.ENOEXEC):
 		return fmt.Errorf("WSL does not run Windows programs here, as its interop with Windows is off; run homeskillet wsl %s from Windows", inv.sub)
 	case errors.Is(err, fs.ErrNotExist):

@@ -121,8 +121,9 @@ valid.
 `homeskillet check` reads a repository as the other commands do, for every platform at once, and lists every issue
 rather than stopping at the first: JSON that does not parse, unknown fields, paths that leave the repository or the
 home, unknown platforms, invalid step names, two manifests that disagree, names Windows cannot create, files listed but
-missing, and a repository or manifest that others could change. It changes nothing and never looks at a home directory,
-so it suits a pre-commit hook or CI. `status` then says what linking would change in a home.
+missing, files under `home/` a setup step runs or is given but the repository lacks, and a repository or manifest that
+others could change. It changes nothing and never looks at a home directory, so it suits a pre-commit hook or CI.
+`status` then says what linking would change in a home.
 
 ```text
 homeskillet check
@@ -138,7 +139,8 @@ Not valid: link, status, and setup refuse this repository until these are fixed.
 
 A valid repository ends with what it holds, such as `Valid: 3 files and 2 setup steps, for linux.` In a pipe or script,
 `check` prints `valid` and the repository, or one `issue` line per issue, tab-separated, and exits nonzero when there
-are issues.
+are issues. A step with no `creates`, `provides`, or `inputs` is valid, but as `setup` offers it on every run, `check`
+points it out in a note.
 
 ## Files
 
@@ -320,10 +322,12 @@ Run this step? [y/N]
 Steps run from the repository root, so repository scripts such as `setup/uv.sh` work. `HOME` and `HOMESKILLET_HOME` are
 set to the selected home, and on Windows `USERPROFILE` too, and `HOMESKILLET_REPO` to the repository; the rest of your
 environment is passed to the step as it is, so a step can use a proxy setting, and also any token you have set. A step
-without `creates`, `provides`, or `inputs` is offered on every run, so make it safe to repeat. A failing step stops
-setup; declined steps are skipped and the rest are still offered. `setup --yes` runs every pending step without asking,
-for unattended builds such as a Dockerfile; [safety.md](safety.md#setup-steps) explains what that does and does not
-allow.
+without `creates`, `provides`, or `inputs` is offered on every run, so make it safe to repeat. So is one that succeeds
+without making what its `creates` or `provides` names, as when the path is wrong; a `note` line after it says what is
+still missing. A failing step stops setup, since a later one may rely on it, and the error names the steps not reached,
+to name after `setup` if they can do without it; declined steps are skipped and the rest are still offered. `setup
+--yes` runs every pending step without asking, for unattended builds such as a Dockerfile;
+[safety.md](safety.md#setup-steps) explains what that does and does not allow.
 
 ### PATH
 

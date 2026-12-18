@@ -158,19 +158,38 @@ func write(root *os.Root, name string, mode os.FileMode, data []byte) error {
 	return errors.Join(err, file.Sync(), file.Close())
 }
 
-// tally counts how a stream differs from a copy, old, as its entries arrive.
-// With no copy, every entry is added.
+// tally counts how a stream differs from a copy, old, as its entries arrive,
+// and keeps the first of the changes. With no copy, every entry is added.
 type tally struct {
-	old  *os.Root
-	sent map[string]bool
-	diff Differences
+	old     *os.Root
+	sent    map[string]bool
+	diff    Differences
+	changes []Change
+}
+
+// Change is one way a stream differs from a copy: what happened, "added",
+// "changed", or "removed", to the file or directory at a slash-separated path.
+type Change struct {
+	What, Path string
+}
+
+// MaxChanges is how many changes Compare names at most: enough to recognize
+// an edit, and few enough to read.
+const MaxChanges = 10
+
+// count adds one change of path to counter, a field of t.diff.
+func (t *tally) count(counter *int, what, path string) {
+	*counter++
+	if len(t.changes) < MaxChanges {
+		t.changes = append(t.changes, Change{What: what, Path: path})
+	}
 }
 
 // note counts e, with data its bytes when it is a file.
 func (t *tally) note(e entry, data []byte) error {
 	t.sent[e.path] = true
 	if t.old == nil {
-		t.diff.Added++
+		t.count(&t.diff.Added, "added", e.path)
 		return nil
 	}
 	same, held, err := holds(t.old, e, data)
@@ -179,9 +198,9 @@ func (t *tally) note(e entry, data []byte) error {
 		return err
 	case same:
 	case held:
-		t.diff.Changed++
+		t.count(&t.diff.Changed, "changed", e.path)
 	default:
-		t.diff.Added++
+		t.count(&t.diff.Added, "added", e.path)
 	}
 	return nil
 }
@@ -197,7 +216,7 @@ func (t *tally) finish() (Differences, error) {
 			return err
 		}
 		if !t.sent[name] {
-			t.diff.Removed++
+			t.count(&t.diff.Removed, "removed", name)
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -246,36 +265,37 @@ func (d Differences) None() bool {
 }
 
 // Compare reads a stream from r and reports how it differs from the copy at
-// dir, changing nothing. A file whose contents or executable mark differ is
-// changed; a directory or file the copy has and the stream does not is
-// removed.
-func Compare(r io.Reader, dir string) (Differences, error) {
+// dir, changing nothing, naming the first of the changes (see MaxChanges). A
+// file whose contents or executable mark differ is changed; a directory or
+// file the copy has and the stream does not is removed.
+func Compare(r io.Reader, dir string) (Differences, []Change, error) {
 	rd, err := newReader(r)
 	if err != nil {
-		return Differences{}, err
+		return Differences{}, nil, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return Differences{}, err
+		return Differences{}, nil, err
 	}
 	defer root.Close() //nolint:errcheck // opened only to read
 	t := tally{old: root, sent: map[string]bool{}}
 	for {
 		e, ok, err := rd.next()
 		if err != nil {
-			return Differences{}, err
+			return Differences{}, nil, err
 		}
 		if !ok {
-			return t.finish()
+			diff, err := t.finish()
+			return diff, t.changes, err
 		}
 		var data []byte
 		if !e.dir {
 			if data, err = rd.file(e); err != nil {
-				return Differences{}, err
+				return Differences{}, nil, err
 			}
 		}
 		if err := t.note(e, data); err != nil {
-			return Differences{}, err
+			return Differences{}, nil, err
 		}
 	}
 }

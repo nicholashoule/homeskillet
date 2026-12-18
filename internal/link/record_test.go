@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -328,5 +329,90 @@ func TestRecordRejectsTrailingData(t *testing.T) {
 	}
 	if _, err := loadRecord(dataDir(home)); err == nil {
 		t.Fatal("record with trailing data accepted")
+	}
+}
+
+// TestRelink checks that the links of a repository that was moved are taken
+// for its own from its new place, to update or to remove, and that the record
+// then names only that place.
+func TestRelink(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}, {Source: "b", Target: "dir/b"}}
+	for _, unlinking := range []bool{false, true} {
+		repo, home := fixture(t, entries...)
+		apply(t, entries, repo, home, false)
+		moved := filepath.Join(filepath.Dir(repo), "moved")
+		if err := os.Rename(repo, moved); err != nil {
+			t.Fatal(err)
+		}
+		plans, err := Prepare(entries, moved, home, dataDir(home), unlinking)
+		if err != nil || !slices.Equal(states(plans), []State{Relink, Relink}) || Blocked(plans) {
+			t.Fatalf("after the move: %v, %v", states(plans), err)
+		}
+		apply(t, entries, moved, home, unlinking)
+		got := recordedTargets(t, home)
+		if unlinking {
+			if _, err := os.Lstat(filepath.Join(home, "a")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("not unlinked: %v", err)
+			}
+			continue
+		}
+		if destination, err := os.Readlink(filepath.Join(home, "dir", "b")); err != nil || destination != filepath.Join(moved, "b") {
+			t.Fatalf("linked to %q, %v", destination, err)
+		}
+		if _, ok := got[repo]; ok || len(got[moved]) != 2 {
+			t.Fatalf("record %v", got)
+		}
+	}
+}
+
+// TestRelinkOnlyWhatMoved checks what stays a conflict: a link to a repository
+// that is still there, one to another of its files, one nobody recorded, and
+// one changed since it was recorded.
+func TestRelinkOnlyWhatMoved(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}}
+	for name, change := range map[string]func(t *testing.T, repo, home string) []config.Entry{
+		"still there": func(*testing.T, string, string) []config.Entry { return entries },
+		"another file": func(t *testing.T, repo, _ string) []config.Entry {
+			t.Helper()
+			if err := os.RemoveAll(repo); err != nil {
+				t.Fatal(err)
+			}
+			return []config.Entry{{Source: "b", Target: "a"}}
+		},
+		"not recorded": func(t *testing.T, repo, home string) []config.Entry {
+			t.Helper()
+			if err := errors.Join(os.RemoveAll(repo), os.Remove(RecordPath(dataDir(home)))); err != nil {
+				t.Fatal(err)
+			}
+			return entries
+		},
+		"changed": func(t *testing.T, repo, home string) []config.Entry {
+			t.Helper()
+			target := filepath.Join(home, "a")
+			if err := errors.Join(os.RemoveAll(repo), os.Remove(target), os.Symlink(filepath.Join(repo, "c"), target)); err != nil {
+				t.Fatal(err)
+			}
+			return entries
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, home := fixture(t, entries...)
+			apply(t, entries, repo, home, false)
+			other := filepath.Join(filepath.Dir(repo), "other")
+			if err := os.Mkdir(other, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{"a", "b"} {
+				if err := os.WriteFile(filepath.Join(other, file), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plans, err := Prepare(change(t, repo, home), other, home, dataDir(home), false)
+			if err != nil || !slices.Equal(states(plans), []State{Conflict}) {
+				t.Fatalf("got %v, %v", states(plans), err)
+			}
+		})
 	}
 }

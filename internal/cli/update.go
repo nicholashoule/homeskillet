@@ -52,7 +52,7 @@ func runUpdate(ctx context.Context, inv invocation, layout install.Layout, home 
 func update(ctx context.Context, inv invocation, layout install.Layout, home string, output, diagnostics io.Writer, person bool) error {
 	target := inv.operand
 	if target != "" && !release(target) {
-		return fmt.Errorf("%q is not a published version such as v0.2.0; only releases are downloaded", target)
+		return usageError{fmt.Errorf("%q is not a published version such as v0.2.0; only releases are downloaded", target)}
 	}
 	from, err := newDownloader()
 	if err != nil {
@@ -119,9 +119,15 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 	}
 	if !person {
 		if follow {
-			return followLatest(layout, state.Current, false, output, person)
+			err = followLatest(layout, state.Current, false, output, person)
+		} else {
+			err = goBackNote(layout, state.Current, output)
 		}
-		return goBackNote(layout, state.Current, output)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(output, wslNote())
+		return err
 	}
 	if _, err := fmt.Fprintf(output, "%s %s from GitHub, checked against its SHA256SUMS.\n", paint(colorFor(output).on, styleGood, "Installed"), target); err != nil {
 		return err
@@ -134,8 +140,19 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(output, personNotes(notes.String(), colorFor(output).on))
+	_, err = io.WriteString(output, personNotes(notes.String()+wslNote(), colorFor(output).on))
 	return err
+}
+
+// wslNote returns the note that ends an update where there is a WSL
+// distribution, or "": homeskillet there is an installation of its own, which
+// the update left alone, and homeskillet wsl refuses one of another version.
+// Whether it is there is not looked up, since that could start WSL.
+func wslNote() string {
+	if !hasDistribution() {
+		return ""
+	}
+	return "note\tif you use homeskillet in WSL too, homeskillet wsl install puts this version there, as homeskillet wsl needs\n"
 }
 
 // personNotes returns the install's note lines, tab-separated, as sentences
