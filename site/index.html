@@ -278,7 +278,7 @@
       <div class="grid">
         <div class="card">
           <h3>Never overwrites your files</h3>
-          <p>It refuses to replace or delete anything it did not create. Conflicts are reported; <code>--force</code> moves each one into a backup it never deletes.</p>
+          <p>It refuses to replace or delete anything it did not create. Conflicts are reported; <code>--force</code> moves each one into a backup, deleted only if you ask.</p>
         </div>
         <div class="card">
           <h3>Checks ownership and permissions</h3>
@@ -312,7 +312,7 @@ homeskillet list-remote       # published versions, and which are installed
 homeskillet install 0.3.1     # install that release, without changing which one runs
 homeskillet use 0.3.1         # run that version; use latest follows the newest again
 homeskillet remove 0.3.0      # delete a version you no longer need, unless it runs</code></pre>
-      <p><code>update</code> checks each download against the release's <code>SHA256SUMS</code> before anything runs.</p>
+      <p><code>update</code> checks each download against the release's <code>SHA256SUMS</code> before anything runs. <code>homeskillet wsl</code> needs the same version in WSL as on Windows, so if you use it, run <code>homeskillet wsl install</code> after an update.</p>
 
       <div class="from-source">
         <img class="gopher" src="images/gopher.svg" width="52" height="71" alt="The Go gopher">
@@ -347,9 +347,11 @@ homeskillet setup ~/dotfiles                  # offer each setup step
 homeskillet check ~/dotfiles                  # list every issue, or say it is valid
 homeskillet backups purge --older-than 30d    # delete old backups, after asking
 homeskillet unlink ~/dotfiles
+homeskillet wsl link .                        # on Windows: link home/wsl/ into WSL
 homeskillet prepare                           # check for Git and, on Windows, Developer Mode
 homeskillet update                            # install the newest release and run it</code></pre>
       <p>After the first <code>link</code>, the repository may be left out anywhere. At a terminal the output is grouped for reading; in a script it is one tab-separated line per file, and the exit status reports the result. A failure is one line and a hint; <code>--verbose</code> shows all of it.</p>
+      <p>If you move the repository, run <code>link</code> from its new place and its links follow. For a Windows clone linked into WSL, <code>homeskillet wsl link</code> does the same.</p>
     </div>
   </section>
 

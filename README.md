@@ -48,6 +48,9 @@ homeskillet use 0.3.1         # run that version; use latest follows the newest 
 homeskillet remove 0.3.0      # delete a version you no longer need, unless it runs
 ```
 
+`homeskillet wsl` needs the same version in WSL as on Windows, so if you use it, run `homeskillet wsl install` after an
+update.
+
 Building from source is for development or bringing homeskillet to another system
 ([docs/install.md](docs/install.md#building-from-source)).
 
@@ -62,12 +65,16 @@ homeskillet backups purge --older-than 30d    # delete old backups, after asking
 homeskillet setup ~/dotfiles                  # offer each setup step
 homeskillet check ~/dotfiles                  # list every issue, or say it is valid
 homeskillet unlink ~/dotfiles
+homeskillet wsl link .                        # on Windows: link home/wsl/ into WSL
 ```
 
 After the first `link`, the repository may be left out anywhere. At a terminal the output is grouped for reading, in
 color where the terminal takes it (`NO_COLOR` turns that off, and `homeskillet term` says what it detects); in a script
 it is one tab-separated line per file. [docs/usage.md](docs/usage.md) covers every command and option, `homeskillet
 help` lists the commands, and `homeskillet help link` shows one in full.
+
+If you move the repository, run `link` from its new place and its links follow. For a Windows clone linked into WSL,
+`homeskillet wsl link` does the same ([docs/safety.md](docs/safety.md#unlinking-and-orphaned-links)).
 
 ## Configuring a Repository
 
