@@ -38,7 +38,7 @@ func runCheck(inv invocation, output io.Writer) error {
 	manifest, issues := checkRepository(repo)
 	v := newView(output)
 	if v == nil {
-		return checkLines(repo, issues, checkNotes(manifest), output)
+		return checkLines(repo, issues, checkNotes(repo, manifest), output)
 	}
 	return v.check(output, repo, manifest, issues)
 }
@@ -89,7 +89,7 @@ func (v *view) check(output io.Writer, repo string, manifest config.Manifest, is
 		if _, err := io.WriteString(output, text); err != nil {
 			return err
 		}
-		if notes := checkNotes(manifest); len(notes) > 0 {
+		if notes := checkNotes(repo, manifest); len(notes) > 0 {
 			g := group{heading: fmt.Sprintf("Notes (%d)", len(notes))}
 			for _, note := range notes {
 				g.entries = append(g.entries, [2]string{note, ""})
@@ -122,9 +122,7 @@ func (v *view) check(output io.Writer, repo string, manifest config.Manifest, is
 // than only this one: where it is and who may change it (see
 // trust.CheckRepository), its manifests (see config.Load), each file they
 // list or home/ holds (see link.CheckSource), and each setup step's inputs
-// (see setup.CheckInput). One more the others cannot see: a step that names a
-// file under home/ the repository lacks fails only once it runs, often on a
-// new machine.
+// (see setup.CheckInput).
 func checkRepository(repo string) (config.Manifest, []error) {
 	var issues []error
 	owned := trust.CheckRepository(repo)
@@ -163,23 +161,26 @@ func checkRepository(repo string) (config.Manifest, []error) {
 				issues = append(issues, fmt.Errorf("setup step %s: %w", step.Name, err))
 			}
 		}
-		for _, name := range absentWords(repo, step) {
-			issues = append(issues, fmt.Errorf("setup step %s: run names %s, but the repository has no such file", step.Name, name))
-		}
 	}
 	return manifest, issues
 }
 
+// forShell holds the characters that make a word one for a shell to read
+// rather than the name of a file.
+const forShell = " \t\r\n\"'`$&|;<>()*?[]{}\\"
+
 // absentWords returns the words in step's commands that plainly name a file in
 // the repository, as steps run from its root, yet name nothing there: those
 // that start with home/, once each. A program named without its extension is
-// left to setup, since Windows finds it with one.
+// left to setup, since Windows finds it with one, and so is a word only a
+// shell can read, such as a whole command after -c or a pattern.
 func absentWords(repo string, step *config.Step) []string {
 	var absent []string
 	for _, command := range step.Run {
 		for i, word := range command {
 			name := path.Clean(word)
-			if !strings.HasPrefix(name, config.HomeDir+"/") || i == 0 && path.Ext(name) == "" || slices.Contains(absent, name) {
+			if !strings.HasPrefix(name, config.HomeDir+"/") || strings.ContainsAny(word, forShell) ||
+				i == 0 && path.Ext(name) == "" || slices.Contains(absent, name) {
 				continue
 			}
 			if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
@@ -190,13 +191,19 @@ func absentWords(repo string, step *config.Step) []string {
 	return absent
 }
 
-// checkNotes returns what is worth knowing of a valid repository though
-// nothing is wrong with it: each setup step that is never done, which some
-// mean to be, and others are by a creates forgotten.
-func checkNotes(manifest config.Manifest) []string {
+// checkNotes returns what is worth knowing of a valid repository though it may
+// be as meant. A step that names a file under home/ the repository lacks fails
+// only once it runs, often on a new machine, unless it or an earlier one makes
+// the file, as git clone does, which only running them would tell. A step that
+// is never done is so on purpose, or by a creates forgotten.
+func checkNotes(repo string, manifest config.Manifest) []string {
 	var notes []string
 	for i := range manifest.Setup {
-		if step := &manifest.Setup[i]; step.Creates == "" && step.Provides == "" && step.Inputs == nil {
+		step := &manifest.Setup[i]
+		for _, name := range absentWords(repo, step) {
+			notes = append(notes, "setup step "+step.Name+" names "+name+", which the repository does not have; fix the name, unless a step makes it")
+		}
+		if step.Creates == "" && step.Provides == "" && step.Inputs == nil {
 			notes = append(notes, "setup step "+step.Name+" is offered on every run, as it has no creates, provides, or inputs")
 		}
 	}

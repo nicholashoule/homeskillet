@@ -176,11 +176,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	if diagnostics == nil {
 		diagnostics = io.Discard
 	}
-	// Only help is written while parsing, and failing to write it is no
-	// mistake in the command line.
-	helped := &tracked{Writer: output}
-	inv, err := parse(args, helped)
-	if err != nil && !helped.failed {
+	inv, err := parse(args, output)
+	var unwritten unwrittenHelp
+	if err != nil && !errors.As(err, &unwritten) {
 		return usageError{err}
 	}
 	if err != nil || inv.command == "" {
@@ -883,40 +881,36 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 	if data, dataErr := dataDir(inv, home); dataErr == nil {
 		recorded, _ = link.Repositories(data, home)
 	}
-	// One that is gone is no choice while another is there, as when a
-	// repository that moved left a link its new place no longer declares.
-	if there := slices.DeleteFunc(slices.Clone(recorded), gone); len(there) > 0 {
-		recorded = there
-	}
+	// One that is gone is no choice, as when a repository that moved left a
+	// link its new place no longer declares.
+	there := slices.DeleteFunc(slices.Clone(recorded), gone)
 	// Advice names homeskillet as it was run, so that it works as written
 	// before homeskillet is installed, when the first run is the download,
 	// and each repository ready to paste. Naming it searches PATH, so it is
 	// done only for advice that is printed.
 	if inv.repoGiven {
 		self := selfName()
-		if len(recorded) == 0 {
+		if len(there) == 0 {
 			return "", config.Manifest{}, false, fmt.Errorf("%w\n  that is the home directory; name a repository instead: %s %s /path/to/dotfiles", err, self, inv.command)
 		}
 		var choices strings.Builder
 		choices.WriteString("\n  that is the home directory; name the repository linked into it instead:")
-		for _, recordedRepo := range recorded {
+		for _, recordedRepo := range there {
 			fmt.Fprintf(&choices, "\n    %s %s %s", self, inv.command, shellWord(recordedRepo))
 		}
 		return "", config.Manifest{}, false, fmt.Errorf("%w%s", err, choices.String())
 	}
-	switch len(recorded) {
-	case 0:
+	switch {
+	case len(recorded) == 0:
 		// Nothing linked yet is where everyone starts, so say how to.
 		self := selfName()
 		return "", config.Manifest{}, false, nothingLinked{fmt.Errorf("%w\n  name one: %s %s /path/to/dotfiles\n"+
 			"  nothing is linked yet: clone your dotfiles repository and name the clone, or start one with %s init /path/to/dotfiles",
 			err, self, inv.command, self)}
-	case 1:
-		if gone(recorded[0]) {
-			return "", config.Manifest{}, false, fmt.Errorf("the repository linked into %s before, %s, is no longer there\n"+
-				"  if it moved, link it from its new place, which updates the links: %s link /path/to/dotfiles", home, recorded[0], selfName())
-		}
-		repo, manifest, err = loadRepository(recorded[0])
+	case len(there) == 0:
+		return "", config.Manifest{}, false, allGone(recorded, home)
+	case len(there) == 1:
+		repo, manifest, err = loadRepository(there[0])
 		if err != nil {
 			return "", config.Manifest{}, false, fmt.Errorf("the repository linked into %s before: %w", home, err)
 		}
@@ -925,10 +919,21 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 	var choices strings.Builder
 	fmt.Fprintf(&choices, "\n  several repositories are linked into %s; name one:", home)
 	self := selfName()
-	for _, recordedRepo := range recorded {
+	for _, recordedRepo := range there {
 		fmt.Fprintf(&choices, "\n    %s %s %s", self, inv.command, shellWord(recordedRepo))
 	}
 	return "", config.Manifest{}, false, fmt.Errorf("%w%s", err, choices.String())
+}
+
+// allGone returns the error for recorded, the repositories linked into home,
+// when none is where it was: naming one again would only fail.
+func allGone(recorded []string, home string) error {
+	if len(recorded) == 1 {
+		return fmt.Errorf("the repository linked into %s before, %s, is no longer there\n"+
+			"  if it moved, link it from its new place, which updates the links: %s link /path/to/dotfiles", home, recorded[0], selfName())
+	}
+	return fmt.Errorf("the repositories linked into %s before are no longer there: %s\n"+
+		"  if they moved, link each from its new place, which updates the links: %s link /path/to/dotfiles", home, strings.Join(recorded, ", "), selfName())
 }
 
 // gone reports whether nothing is at path, a recorded repository.

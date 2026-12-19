@@ -108,19 +108,23 @@ func TestCheckInputs(t *testing.T) {
 }
 
 // TestCheckRun checks that a word in run that names a file under home/ the
-// repository lacks is an issue, and that words that only look alike are not.
+// repository lacks is pointed out, that words that only look alike are not,
+// and that none fails the repository, as the step may be what makes the file.
 func TestCheckRun(t *testing.T) {
 	repo, _ := repository(t, "home/setup/uv.sh", "home/lists/apt")
 	writeManifests(t, repo, map[string]string{
 		config.FileName: `{"setup": [
 			{"name": "uv", "run": [["bash", "home/setup/uv.sh", "home/lists"], ["bash", "./home/setup/vu.sh"], ["bash", "home/setup/vu.sh"]], "creates": "x"},
 			{"name": "apt", "run": ["sh", "home/setup/uv.sh", "home/lists/atp"], "creates": "x"},
+			{"name": "clone", "run": ["git", "clone", "https://example.com/plugin", "home/plugin"], "creates": "x"},
+			{"name": "shell", "run": [["bash", "-c", "home/setup/uv.sh --all && true"], ["bash", "-c", "home/setup/*.sh"], ["bash", "-c", "home/a|home/b"]], "creates": "x"},
 			{"name": "fine", "run": ["home/setup/tool", "/home/you", "~/home/x", "--from=home/x", "home/../x", "home"], "creates": "x"}
 		]}`,
 	})
 	output, err := runCheckCommand(repo)
-	if want := "issue\tsetup step uv: run names home/setup/vu.sh, but the repository has no such file\n" +
-		"issue\tsetup step apt: run names home/lists/atp, but the repository has no such file\n"; err == nil || output != want {
+	const rest = ", which the repository does not have; fix the name, unless a step makes it\n"
+	if want := "valid\t" + repo + "\nnote\tsetup step uv names home/setup/vu.sh" + rest + "note\tsetup step apt names home/lists/atp" + rest +
+		"note\tsetup step clone names home/plugin" + rest; err != nil || output != want {
 		t.Fatalf("got %v\n%s\nwant\n%s", err, output, want)
 	}
 }

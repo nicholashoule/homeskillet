@@ -156,7 +156,10 @@ func Refresh(plans []Plan) ([]Plan, error) {
 // now: one on an unmounted volume looks no different from one deleted, and
 // forgetting its links would leave them unrecognized as homeskillet's. Only a
 // link that now leads to repo is no longer another repository's, as after
-// Relink or link --force. When nothing is left, the record file is removed.
+// Relink or link --force, nor is one of a repository that is gone once it is
+// no longer as that made it, as after Relink and unlink: nothing would ever
+// look at it again but Repositories, which would name a repository with no
+// links. When nothing is left, the record file is removed.
 func Save(repo, home, data string, plans []Plan, scoped bool) error {
 	path := RecordPath(data)
 	if err := trust.CheckCreatable(data); err != nil {
@@ -191,14 +194,17 @@ func Save(repo, home, data string, plans []Plan, scoped bool) error {
 			return err
 		}
 		links = append(links, recorded{Target: target, Source: plan.Source})
-		for other, theirs := range repos {
-			theirs = slices.DeleteFunc(theirs, func(link recorded) bool {
-				return other != repo && trust.PathKey(filepath.Join(home, link.Target)) == trust.PathKey(plan.Target)
+		for other := range repos {
+			forget(repos, other, func(link recorded) bool {
+				return other != repo && trust.SamePath(filepath.Join(home, link.Target), plan.Target)
 			})
-			if repos[other] = theirs; len(theirs) == 0 {
-				delete(repos, other)
-			}
 		}
+	}
+	for other := range movedLinks(repos, repo) {
+		forget(repos, other, func(link recorded) bool {
+			state, err := targetState(link.Source, filepath.Join(home, link.Target))
+			return err == nil && state != Linked
+		})
 	}
 	delete(repos, repo)
 	if len(links) > 0 {
@@ -220,6 +226,14 @@ func Save(repo, home, data string, plans []Plan, scoped bool) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(rec)
 	})
+}
+
+// forget drops the links of repo that drop reports from repos, and repo itself
+// once it has none left.
+func forget(repos map[string][]recorded, repo string, drop func(recorded) bool) {
+	if repos[repo] = slices.DeleteFunc(repos[repo], drop); len(repos[repo]) == 0 {
+		delete(repos, repo)
+	}
 }
 
 // Repositories returns, sorted, the repositories the record in data has links
@@ -257,14 +271,15 @@ func movedLinks(repos map[string][]recorded, repo string) moved {
 	return gone
 }
 
-// made reports whether target is still a link one of the repositories made to
-// source, a path relative to it. The same file of another place is the only
-// thing taken for a repository that moved: a link to any other file, or one
-// changed since it was recorded, stays a conflict.
-func (m moved) made(target, source string) bool {
+// made reports whether target, in home, is still a link one of the
+// repositories made there to source, a path relative to it. The same file of
+// another place is the only thing taken for a repository that moved: a link to
+// any other file, one the record does not list at target, or one changed since
+// it was recorded, stays a conflict.
+func (m moved) made(home, target, source string) bool {
 	for repo, links := range m {
 		for _, link := range links {
-			if !trust.SamePath(link.Source, filepath.Join(repo, source)) {
+			if !trust.SamePath(filepath.Join(home, link.Target), target) || !trust.SamePath(link.Source, filepath.Join(repo, source)) {
 				continue
 			}
 			if state, err := targetState(link.Source, target); err == nil && state == Linked {

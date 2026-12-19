@@ -121,9 +121,8 @@ valid.
 `homeskillet check` reads a repository as the other commands do, for every platform at once, and lists every issue
 rather than stopping at the first: JSON that does not parse, unknown fields, paths that leave the repository or the
 home, unknown platforms, invalid step names, two manifests that disagree, names Windows cannot create, files listed but
-missing, files under `home/` a setup step runs or is given but the repository lacks, and a repository or manifest that
-others could change. It changes nothing and never looks at a home directory, so it suits a pre-commit hook or CI.
-`status` then says what linking would change in a home.
+missing, and a repository or manifest that others could change. It changes nothing and never looks at a home directory,
+so it suits a pre-commit hook or CI. `status` then says what linking would change in a home.
 
 ```text
 homeskillet check
@@ -139,8 +138,13 @@ Not valid: link, status, and setup refuse this repository until these are fixed.
 
 A valid repository ends with what it holds, such as `Valid: 3 files and 2 setup steps, for linux.` In a pipe or script,
 `check` prints `valid` and the repository, or one `issue` line per issue, tab-separated, and exits nonzero when there
-are issues. A step with no `creates`, `provides`, or `inputs` is valid, but as `setup` offers it on every run, `check`
-points it out in a note.
+are issues.
+
+What may be a mistake, or as you meant it, is a note, which fails nothing: a `note` line in a pipe or script, after
+`valid`. One points out a step with no `creates`, `provides`, or `inputs`, as `setup` offers it on every run. Another
+points out a word in `run` that names a file under `home/` the repository does not have, such as a misspelled script; it
+is right only when a step makes the file, as `git clone` does. Words for a shell to read, such as the command after
+`bash -c`, are not looked at.
 
 ## Files
 

@@ -1063,6 +1063,30 @@ func TestDefaultRepository(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "homeskillet link "+repo) || !strings.Contains(err.Error(), "homeskillet link "+other) {
 		t.Fatalf("several recorded: %v", err)
 	}
+	// With both gone, neither is named as a choice, since it would only fail,
+	// nor when the home itself is named.
+	for _, gone := range []string{repo, other} {
+		if err := os.Rename(gone, gone+"-moved"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = Run(context.Background(), []string{"link", "--home", home}, nil, new(bytes.Buffer), new(bytes.Buffer))
+	if err == nil || !strings.Contains(err.Error(), "are no longer there: "+other+", "+repo+"\n  if they moved, link each from its new place") {
+		t.Fatalf("several recorded, all gone: %v", err)
+	}
+	err = Run(context.Background(), []string{"unlink", home, "--home", home}, nil, new(bytes.Buffer), new(bytes.Buffer))
+	if err == nil || !strings.Contains(err.Error(), "name a repository instead") || strings.Contains(err.Error(), repo) {
+		t.Fatalf("home named as the repository, all gone: %v", err)
+	}
+	// With one back, it is the only choice, so it is used.
+	if err := os.Rename(other+"-moved", other); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if err := Run(context.Background(), []string{"status", "--home", home}, nil, &output, new(bytes.Buffer)); err != nil ||
+		!strings.Contains(output.String(), "linked\t"+filepath.Join(home, ".vimrc")) {
+		t.Fatalf("several recorded, one there: %q, %v", output.String(), err)
+	}
 }
 
 // TestUnlinkChecksDataDirectoryFirst checks that unlink refuses a data
@@ -1294,7 +1318,8 @@ func TestUnknownCommand(t *testing.T) {
 
 // TestMovedRepository moves a linked repository and follows what a person
 // does next: run a command without naming it, name it as a step, and link it
-// from its new place, which updates its links.
+// from its new place, which updates its links. Moved once more and unlinked
+// from there, it leaves nothing for a later command to find.
 func TestMovedRepository(t *testing.T) {
 	requireSymlinks(t)
 	repo, home := repository(t, "home/.bashrc", "home/.config/tool")
@@ -1338,6 +1363,16 @@ func TestMovedRepository(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(home, ".local", "share", "homeskillet", link.BackupDir)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a dead link was backed up: %v", err)
+	}
+	again := filepath.Join(work, "again")
+	if err := os.Rename(moved, again); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := run("unlink", again); err != nil || strings.Count(output, "unlinked\t") != 2 {
+		t.Fatalf("unlink: %v\n%s", err, output)
+	}
+	if _, err := run("status"); err == nil || !strings.Contains(err.Error(), "nothing is linked yet") {
+		t.Errorf("status with everything unlinked: %v", err)
 	}
 }
 

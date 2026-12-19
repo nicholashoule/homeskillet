@@ -206,7 +206,7 @@ func PrepareFrom(entries []config.Entry, from, repo, home, data string, unlinkin
 		if err != nil {
 			return nil, err
 		}
-		if state == Conflict && moved.made(target, entry.Source) {
+		if state == Conflict && moved.made(home, target, entry.Source) {
 			state = Relink
 		}
 		if missing && !unlinking {

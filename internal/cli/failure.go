@@ -42,17 +42,11 @@ func ExitStatus(err error) int {
 	return 1
 }
 
-// tracked is a writer that remembers whether a write to it failed.
-type tracked struct {
-	io.Writer
-	failed bool
-}
+// unwrittenHelp is the error of writing help, the one failure while a command
+// line is read that is no mistake in it, so it is never a usageError.
+type unwrittenHelp struct{ error }
 
-func (w *tracked) Write(p []byte) (int, error) {
-	n, err := w.Writer.Write(p)
-	w.failed = w.failed || err != nil
-	return n, err
-}
+func (e unwrittenHelp) Unwrap() error { return e.error }
 
 // failure is an error Run returns, shown for a person. homeskillet's own
 // errors already say what to do, sometimes on indented lines after the

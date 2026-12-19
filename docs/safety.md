@@ -121,10 +121,11 @@ configuration clone.
 A clone can be moved: `link` from its new place points its links there, and `unlink` from there removes them. Only a
 link homeskillet recorded making is taken for one of those, still as it was made, from a repository no longer where the
 record says, to the same file in it. So is one from a different repository that is gone and had that file, such as one
-on a drive not mounted now; its link led nowhere, and linking that repository again makes it anew. Any other link is a
-conflict. A link to a file the clone no longer has stays, as nothing then says that it was this clone's; remove it by
-hand. Links in WSL to the copy of a Windows clone are conflicts after that clone moves, since the copy is still there:
-run `homeskillet wsl unlink` before moving it, or `homeskillet wsl link --force` after.
+on a drive not mounted now. Its link led nowhere, but once that repository is back, linking it again reports a conflict,
+as for any file two repositories both have; `link --force` settles which one has it. Any other link is a conflict. A
+link to a file the clone no longer has stays, as nothing then says that it was this clone's; remove it by hand. Links
+in WSL to the copy of a Windows clone are conflicts after that clone moves, since the copy is still there: run
+`homeskillet wsl unlink` before moving it, or `homeskillet wsl link --force` after.
 
 Removing or renaming a file under `home/`, or a manifest entry, needs no unlinking first. After each `link` and
 `unlink`, homeskillet records the links it made in `links.json` in its data directory. When the repository stops

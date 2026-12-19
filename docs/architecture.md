@@ -260,8 +260,8 @@ Like `link.Prepare`, each command checks everything before changing anything, an
 - The data directory, from `--data-dir`, `self --prefix`, `HOMESKILLET_DATA_DIR`, or `~/.local/share/homeskillet` in
   that order, must pass `trust.CheckLocation` and the ownership rules and may not be inside the repository. No link
   target may be inside it.
-- A link to replace because its repository moved must be one the record lists, still naming its recorded source, in a
-  repository directory that no longer exists, and its source's path in the repository must be the entry's.
+- A link to replace because its repository moved must be one the record lists at that target, still naming its recorded
+  source, in a repository directory that no longer exists, and its source's path in the repository must be the entry's.
 
 Files homeskillet parses are read with size limits: 1 MiB for each manifest, 64 KiB for a `build.json`, 4 KiB for
 `update.json`, and, for `update`, 64 KiB for a release's `SHA256SUMS` and 64 MiB for a build; a copy sent

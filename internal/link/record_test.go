@@ -355,6 +355,9 @@ func TestRelink(t *testing.T) {
 			if _, err := os.Lstat(filepath.Join(home, "a")); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("not unlinked: %v", err)
 			}
+			if len(got) != 0 {
+				t.Fatalf("record %v after unlinking everything", got)
+			}
 			continue
 		}
 		if destination, err := os.Readlink(filepath.Join(home, "dir", "b")); err != nil || destination != filepath.Join(moved, "b") {
@@ -366,9 +369,62 @@ func TestRelink(t *testing.T) {
 	}
 }
 
+// TestRecordForgetsGoneRepositories checks that a repository that is gone stays
+// in the record while a link it made is there, as one on a drive not mounted
+// now does, and no longer than that.
+func TestRecordForgetsGoneRepositories(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}, {Source: "b", Target: "b"}, {Source: "c", Target: "c"}}
+	repo, home := fixture(t, entries...)
+	apply(t, entries, repo, home, false)
+	moved := filepath.Join(filepath.Dir(repo), "moved")
+	if err := os.Rename(repo, moved); err != nil {
+		t.Fatal(err)
+	}
+	// From its new place it declares only a, so nothing says that the links b
+	// and c were its own. The person replaces c, and later removes b.
+	c := filepath.Join(home, "c")
+	if err := errors.Join(os.Remove(c), os.WriteFile(c, []byte("mine"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, entries[:1], moved, home, false)
+	if got := recordedTargets(t, home); strings.Join(got[repo], ",") != "b" || strings.Join(got[moved], ",") != "a" {
+		t.Fatalf("record %v, want b still the gone repository's", got)
+	}
+	if err := os.Remove(filepath.Join(home, "b")); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, entries[:1], moved, home, true)
+	if got := recordedTargets(t, home); len(got) != 0 {
+		t.Fatalf("record %v with no link left", got)
+	}
+}
+
+// TestRelinkThenBack checks that a repository whose links another took over
+// while it was gone finds them in conflict once it is back, rather than take
+// them in turn.
+func TestRelinkThenBack(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}}
+	repo, home := fixture(t, entries...)
+	apply(t, entries, repo, home, false)
+	other, away := filepath.Join(filepath.Dir(repo), "other"), filepath.Join(filepath.Dir(repo), "away")
+	if err := errors.Join(os.Rename(repo, away), os.Mkdir(other, 0o755), os.WriteFile(filepath.Join(other, "a"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, entries, other, home, false)
+	if err := os.Rename(away, repo); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := Prepare(entries, repo, home, dataDir(home), false)
+	if err != nil || !slices.Equal(states(plans), []State{Conflict}) {
+		t.Fatalf("got %v, %v", states(plans), err)
+	}
+}
+
 // TestRelinkOnlyWhatMoved checks what stays a conflict: a link to a repository
-// that is still there, one to another of its files, one nobody recorded, and
-// one changed since it was recorded.
+// that is still there, one to another of its files, one nobody recorded, at
+// all or at its place, and one changed since it was recorded.
 func TestRelinkOnlyWhatMoved(t *testing.T) {
 	requireSymlinks(t)
 	entries := []config.Entry{{Source: "a", Target: "a"}}
@@ -387,6 +443,13 @@ func TestRelinkOnlyWhatMoved(t *testing.T) {
 				t.Fatal(err)
 			}
 			return entries
+		},
+		"not recorded there": func(t *testing.T, repo, home string) []config.Entry {
+			t.Helper()
+			if err := errors.Join(os.RemoveAll(repo), os.Symlink(filepath.Join(repo, "a"), filepath.Join(home, "mine"))); err != nil {
+				t.Fatal(err)
+			}
+			return []config.Entry{{Source: "a", Target: "mine"}}
 		},
 		"changed": func(t *testing.T, repo, home string) []config.Entry {
 			t.Helper()

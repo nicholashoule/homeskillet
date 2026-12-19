@@ -181,8 +181,16 @@ type helpSection struct {
 
 // help writes the overview help shows without a command (see overview).
 func help(w io.Writer) error {
-	_, err := io.WriteString(w, overview(colorFor(w).on))
-	return err
+	return writeHelp(w, overview(colorFor(w).on))
+}
+
+// writeHelp writes text, help for w, and marks a failure to (see
+// unwrittenHelp).
+func writeHelp(w io.Writer, text string) error {
+	if _, err := io.WriteString(w, text); err != nil {
+		return unwrittenHelp{err}
+	}
+	return nil
 }
 
 // overview is the help without a command: the version, every command in a
@@ -221,8 +229,7 @@ func overview(color bool) string {
 
 // helpFor writes command's own help (see commandHelpText).
 func helpFor(w io.Writer, command string) error {
-	_, err := io.WriteString(w, commandHelpText(command, colorFor(w).on))
-	return err
+	return writeHelp(w, commandHelpText(command, colorFor(w).on))
 }
 
 // commandHelpText is command's own help: what it does, how to run it, its

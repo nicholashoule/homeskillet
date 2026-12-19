@@ -12,8 +12,8 @@ notes on GitHub, so entries say what you can now do, not what was committed; ear
 
 - Move your clone, then run `homeskillet link` from its new place: its links now point there. They were reported as
   conflicts before. Without a repository named, the other commands now say that it is gone and how to link it (#38).
-- `homeskillet check` reports a setup step that names a file under `home/` the repository does not have, such as a
-  misspelled script, and points out a step that is offered on every run (#35, #46).
+- `homeskillet check` points out, in a note that fails nothing, a setup step that names a file under `home/` the
+  repository does not have, such as a misspelled script, and a step that is offered on every run (#35, #46).
 - `homeskillet update` on Windows ends by naming `homeskillet wsl install` where there is a WSL distribution, since
   homeskillet there must be the same version (#39).
 

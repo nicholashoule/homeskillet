@@ -15,9 +15,9 @@ import (
 
 // Create removes every Orphaned link and links every Missing and Relink target
 // to its source, writing one line per change to log, which may be nil to
-// discard the lines. It refuses to start if any plan is blocked, so a caller cannot apply
-// part of a set of entries that failed its checks. Callers then record the
-// result with Save.
+// discard the lines. It refuses to start if any plan is blocked, so a caller
+// cannot apply part of a set of entries that failed its checks. Callers then
+// record the result with Save.
 //
 // A failed write to log stops Create with that error. The link it describes
 // already exists, and rerunning finishes the rest, but a run that cannot report
@@ -62,11 +62,11 @@ func Create(plans []Plan, log io.Writer) error {
 }
 
 // Remove deletes every Linked, Relink, and Orphaned target and reports each
-// Conflict as skipped, writing one line per target to log, which may be nil. Conflicts do
-// not block it: it only deletes symlinks that point at their own source, so
-// whatever else occupies a target is left alone while the other entries are
-// still removed. A failed write to log stops it, as in Create. Callers then
-// record the result with Save.
+// Conflict as skipped, writing one line per target to log, which may be nil.
+// Conflicts do not block it: it only deletes symlinks that point at their own
+// source, so whatever else occupies a target is left alone while the other
+// entries are still removed. A failed write to log stops it, as in Create.
+// Callers then record the result with Save.
 func Remove(plans []Plan, log io.Writer) error {
 	log = orDiscard(log)
 	for _, plan := range plans {
