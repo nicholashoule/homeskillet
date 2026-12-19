@@ -150,5 +150,5 @@ jobs:
       # Pinned like repogov; bump it in the same files.
       - name: demojify
         run: >
-          go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.2.0
+          go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.4.0
           -root . -exts .go,.md,.yml,.yaml,.json
