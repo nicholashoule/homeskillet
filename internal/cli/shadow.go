@@ -47,7 +47,7 @@ func shadowed(plans []link.Plan, home string, force bool) map[string]string {
 	}
 	found := map[string]string{}
 	for _, plan := range plans {
-		if plan.State != link.Linked && plan.State != link.Missing && (!force || plan.State != link.Conflict) {
+		if plan.State != link.Linked && plan.State != link.Missing && plan.State != link.Relink && (!force || plan.State != link.Conflict) {
 			continue
 		}
 		at := slices.IndexFunc(dirs, func(dir string) bool { return trust.SamePath(dir, filepath.Dir(plan.Target)) })

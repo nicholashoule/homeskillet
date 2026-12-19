@@ -45,7 +45,7 @@ import (
 func runInit(inv invocation, input io.Reader, output io.Writer) error {
 	// --quiet hides the question init asks, which would then wait unseen.
 	if inv.quiet && !inv.yes && !inv.dryRun {
-		return errors.New("init --quiet needs --yes: init asks before it creates anything, and --quiet would hide the question; nothing was created")
+		return usageError{errors.New("init --quiet needs --yes: init asks before it creates anything, and --quiet would hide the question; nothing was created")}
 	}
 	repo, createRepo, err := initRepository(inv.repo)
 	if err != nil {

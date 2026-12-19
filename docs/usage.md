@@ -50,7 +50,8 @@ containing `/`, or on Windows `\` or a drive. A mistyped command is then never r
 `./dotfiles`, not `dotfiles`.
 
 A path that starts with `~`, as `~/dotfiles`, means your home from any shell, `cmd` included. Keep the clone in a
-permanent place, since links point into it, and unlink before moving or deleting it.
+permanent place, since links point into it. If you move it, run `link` from its new place, which updates the links, and
+unlink before deleting it ([safety.md](safety.md#links-and-conflicts)).
 
 ## Files and Steps
 
@@ -85,7 +86,8 @@ value, as from an unset variable in `--home "$SCRATCH"`, is refused rather than 
 At a terminal, homeskillet says what it is running and where, groups files by what happens to them, with problems first,
 and ends with what changed or what to do; after `link` and `status`, it also names any setup steps still pending. In a
 pipe or a script it prints one tab-separated line per file or step instead, a stable format to parse, such as
-`linked<TAB>/home/you/.bashrc -> /home/you/dotfiles/home/.bashrc`.
+`linked<TAB>/home/you/.bashrc -> /home/you/dotfiles/home/.bashrc`. `link` and `unlink` with nothing to do print no such
+line, and say so on standard error, unless `--quiet`.
 
 At a terminal, every command and its help follow one color standard, where each color has one meaning:
 
@@ -105,9 +107,12 @@ A failure is one line saying what failed, with homeskillet's own advice on the l
 is one it recognizes: a setup step that failed or names a program not on `PATH`, a permission it lacks, or a full disk.
 Anything more, such as a second error from cleaning up, is left out and a line says so; `--verbose` shows it all.
 
-`status` and `link` exit nonzero when anything blocks linking: a file that is not homeskillet's link where a link should
-go, or a listed file the repository lacks. A linked file a shell would run in place of a command, such as
-`~/.local/bin/sudo`, is pointed out ([safety.md](safety.md#links-and-conflicts)).
+homeskillet exits with 0 when all is well, 2 when the command line itself is wrong, such as an unknown command or option
+or a value an option cannot take, and 1 for everything else, so a script can tell its own mistake from what it found. A
+repository, file, or step that is not there is a 1. `status` and `link` exit with 1 when anything blocks linking: a file
+that is not homeskillet's link where a link should go, or a listed file the repository lacks. A linked file a shell
+would run in place of a command, such as `~/.local/bin/sudo`, is pointed out
+([safety.md](safety.md#links-and-conflicts)).
 
 ## Conflicts and Backups
 

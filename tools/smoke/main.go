@@ -137,6 +137,11 @@ func (s *smoke) version(ctx context.Context) error {
 		return failed("version", output, err)
 	}
 	s.ok("version: %s", strings.SplitN(output, "\n", 2)[0])
+	// A mistake in the command line has a status of its own.
+	if output, err := s.exec(ctx, "frobnicate"); status(err) != 2 {
+		return failed("an unknown command, expecting exit status 2", output, err)
+	}
+	s.ok("an unknown command: exit status 2")
 	return nil
 }
 
@@ -215,8 +220,8 @@ func (s *smoke) force(ctx context.Context) error {
 	}
 	if err := s.unchanged("link over a conflict", func() error {
 		output, err := s.inHome(ctx, "link", s.repo)
-		if err == nil {
-			return failed("link over a conflict, expecting a refusal", output, nil)
+		if status(err) != 1 {
+			return failed("link over a conflict, expecting a refusal with exit status 1", output, err)
 		}
 		return nil
 	}); err != nil {
@@ -383,6 +388,19 @@ func (s *smoke) inHome(ctx context.Context, args ...string) (string, error) {
 // ok reports a check that passed.
 func (s *smoke) ok(format string, args ...any) {
 	_, _ = fmt.Fprintf(s.out, "ok  "+format+"\n", args...)
+}
+
+// status returns the exit status of a command that ended with err, or -1 when
+// it did not run.
+func status(err error) int {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit):
+		return exit.ExitCode()
+	}
+	return -1
 }
 
 // failed describes a command that did not do what was expected.

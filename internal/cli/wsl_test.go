@@ -8,6 +8,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nicholashoule/homeskillet/internal/config"
 	"github.com/nicholashoule/homeskillet/internal/mirror"
 )
 
@@ -116,8 +118,24 @@ func TestInstallNotes(t *testing.T) {
 	want := "installed\tv0.2.0\n" +
 		"note\tif a new shell in Ubuntu cannot run homeskillet, add " + bin + " to PATH in your shell startup file\n" +
 		"note\tsomething else\n"
-	if got := installNotes(installed, "Ubuntu"); got != want {
-		t.Errorf("installNotes:\n%s\nwant:\n%s", got, want)
+	asked := ""
+	if got := installNotes(installed, "Ubuntu", func(dir string) bool { asked = dir; return false }); got != want || asked != bin {
+		t.Errorf("installNotes, asking about %q:\n%s\nwant:\n%s", asked, got, want)
+	}
+	want = "installed\tv0.2.0\nnote\tsomething else\n"
+	if got := installNotes(installed, "Ubuntu", func(string) bool { return true }); got != want {
+		t.Errorf("installNotes with the directory on PATH:\n%s\nwant:\n%s", got, want)
+	}
+	for output, has := range map[string]bool{
+		bin + ":/usr/bin\n":                         true,
+		"Welcome back\n/usr/bin:" + bin + "\nbye\n": true,
+		"/usr/bin:" + bin + "/more:/x" + bin + "\n": false,
+		"add " + bin + " to PATH\n/usr/bin:/bin\n":  false,
+		"": false,
+	} {
+		if hasDirectory(output, bin) != has {
+			t.Errorf("hasDirectory(%q) = %v", output, !has)
+		}
 	}
 	for _, line := range []string{"note\t is not on PATH; x", "note\t/x is on PATH", "installed\t/x is not on PATH; x"} {
 		if dir, missing := missingFromPath(line); missing {
@@ -177,6 +195,91 @@ func TestExpandHome(t *testing.T) {
 	for path, want := range cases {
 		if got, err := expandHome(path); err != nil || got != want {
 			t.Errorf("expandHome(%q) = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
+// TestPreview checks that the hidden command a dry run uses when the clone and
+// its copy differ shows exactly what a dry run on the copy shows once it is
+// updated, for links and for a step whose inputs changed, and changes nothing.
+func TestPreview(t *testing.T) {
+	requireSymlinks(t)
+	repo, home := repository(t, "home/.changed", "home/.kept", "home/.removed", "packages.txt")
+	manifest := config.Manifest{Setup: []config.Step{{Name: "packages", Run: config.Commands{touchCommand("ran")}, Inputs: []string{"packages.txt"}}}}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(name)), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(config.FileName, string(data))
+	run := func(args ...string) string {
+		t.Helper()
+		var stream, output bytes.Buffer
+		if args[0] == mirrorCommand {
+			if err := mirror.Send(context.Background(), &stream, repo); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := Run(context.Background(), append(args, "--home", home), &stream, &output, &output); err != nil {
+			t.Fatalf("%q: %v\n%s", args, err, output.String())
+		}
+		return output.String()
+	}
+	copied := strings.TrimPrefix(strings.TrimSpace(run(mirrorCommand, "update", "dotfiles-1")), "new ")
+	run("link", copied)
+	run("setup", copied, "--yes")
+
+	if err := os.Remove(filepath.Join(repo, "home", ".removed")); err != nil {
+		t.Fatal(err)
+	}
+	write("home/.changed", "changed\n")
+	write("home/.new", "new\n")
+	write("packages.txt", "jq\n")
+	compared := run(mirrorCommand, "compare", "dotfiles-1")
+	if want := "1 2 1 " + copied + "\nchanged home/.changed\nadded home/.new\nchanged packages.txt\nremoved home/.removed\n"; compared != want {
+		t.Fatalf("compare:\n%swant:\n%s", compared, want)
+	}
+
+	temporary := strings.TrimSpace(run(mirrorCommand, "temporary", "dotfiles-1"))
+	defer os.RemoveAll(filepath.Dir(temporary)) //nolint:errcheck // a temporary directory the test made
+	commands := [][]string{{"link", "--dry-run"}, {"link", ".new", "--dry-run"}, {"link", "home/.new", "--dry-run"}, {"unlink", "--dry-run"}, {"setup", "--dry-run"}}
+	on := func(repo string, command []string) []string {
+		return append([]string{command[0], repo}, command[1:]...)
+	}
+	var previews []string
+	for _, command := range commands {
+		previews = append(previews, run(append([]string{previewCommand, copied}, on(temporary, command)...)...))
+	}
+	if !strings.Contains(previews[0], "missing\t"+filepath.Join(home, ".new")+" -> "+filepath.Join(copied, "home", ".new")+"\n") ||
+		!strings.Contains(previews[0], "orphaned\t"+filepath.Join(home, ".removed")) || !strings.Contains(previews[4], "pending\tpackages") {
+		t.Errorf("link preview:\n%s\nsetup preview:\n%s", previews[0], previews[4])
+	}
+	if after := run(mirrorCommand, "compare", "dotfiles-1"); after != compared {
+		t.Fatalf("a preview changed the copy:\n%s", after)
+	}
+	run(mirrorCommand, "update", "dotfiles-1")
+	for i, command := range commands {
+		if got := run(on(copied, command)...); got != previews[i] {
+			t.Errorf("%q: the preview showed\n%s\nand the updated copy\n%s", command, previews[i], got)
+		}
+	}
+
+	for _, args := range [][]string{
+		{},
+		{copied},
+		{copied, "link", temporary},
+		{copied, "link", "--dry-run"},
+		{copied, "status", temporary, "--dry-run"},
+		{"relative", "link", temporary, "--dry-run"},
+		{copied + "\x1b[2K", "link", temporary, "--dry-run"},
+	} {
+		if _, err := parsePreview(args); err == nil {
+			t.Errorf("%q accepted", args)
 		}
 	}
 }

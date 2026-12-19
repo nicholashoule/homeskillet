@@ -9,6 +9,7 @@ package mirror
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,8 +187,8 @@ func TestCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied := updated.Path
-	if diff, err := Compare(bytes.NewReader(stream(t, repo)), copied); err != nil || !diff.None() {
-		t.Fatalf("unchanged: %+v, %v", diff, err)
+	if diff, changes, err := Compare(bytes.NewReader(stream(t, repo)), copied); err != nil || !diff.None() || changes != nil {
+		t.Fatalf("unchanged: %+v, %v, %v", diff, changes, err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "a"), []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
@@ -199,12 +200,24 @@ func TestCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := contents(t, copied)
-	diff, err := Compare(bytes.NewReader(stream(t, repo)), copied)
+	diff, changes, err := Compare(bytes.NewReader(stream(t, repo)), copied)
 	if err != nil || diff != (Differences{Added: 1, Changed: 1, Removed: 1}) {
 		t.Fatalf("got %+v, %v", diff, err)
 	}
+	if want := []Change{{"changed", "a"}, {"added", "c"}, {"removed", "dir"}}; !slices.Equal(changes, want) {
+		t.Fatalf("got %v, want %v", changes, want)
+	}
 	if after := contents(t, copied); !slices.Equal(before, after) {
 		t.Fatal("compare changed the copy")
+	}
+	// Every change counts, but only the first few are named.
+	for i := range 2 * MaxChanges {
+		if err := os.WriteFile(filepath.Join(repo, fmt.Sprintf("new-%02d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if diff, changes, err := Compare(bytes.NewReader(stream(t, repo)), copied); err != nil || diff.Added != 1+2*MaxChanges || len(changes) != MaxChanges {
+		t.Fatalf("with many changes: %+v, %d named, %v", diff, len(changes), err)
 	}
 }
 

@@ -51,6 +51,11 @@ const (
 	// declares, such as a file since deleted from home/. Create and Remove
 	// both delete it, so the home directory again matches the repository.
 	Orphaned State = "orphaned"
+	// Relink means the target is a link homeskillet made, as its record shows,
+	// to the same file of a repository that is no longer where it was, so the
+	// link leads nowhere: this one is that repository moved, or cloned again.
+	// Create points the link here, and Remove deletes it.
+	Relink State = "relink"
 )
 
 // Plan is the prepared action for one entry.
@@ -84,7 +89,9 @@ func Blocked(plans []Plan) bool {
 // comparing path strings.
 //
 // After the plans for entries come Orphaned plans for links the repository
-// made earlier but no longer declares (see Save and record.go).
+// made earlier but no longer declares (see Save and record.go). The record
+// also tells a link the repository made before it was moved from a conflict
+// (see Relink).
 //
 // All three directories must pass trust.CheckLocation, and the data directory
 // must be private (see trust.CheckCreatable). When unlinking is false, Prepare
@@ -107,15 +114,25 @@ func Prepare(entries []config.Entry, repo, home, data string, unlinking bool) ([
 // problem with one file never blocks acting on another. Every entry still
 // counts as declared, so an unselected one is never reported as orphaned.
 func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking bool, selected func(target, source string) bool) ([]Plan, error) {
+	return PrepareFrom(entries, repo, repo, home, data, unlinking, selected)
+}
+
+// PrepareFrom is PrepareSelected for repo as it will be once it holds what
+// from holds now: the files come from the directory from, and everything else,
+// the plans' sources, the links in home, and the record, is repo's. It is for
+// a preview only, since a plan may name a source repo does not have yet. from
+// must be absolute and canonical, as repo must, and gets the same checks; with
+// from repo itself, it is PrepareSelected.
+func PrepareFrom(entries []config.Entry, from, repo, home, data string, unlinking bool, selected func(target, source string) bool) ([]Plan, error) {
 	// Even unlinking stays out of system directories: removing links there
 	// is no more homeskillet's business than creating them.
-	for _, dir := range []string{repo, home, data} {
+	for _, dir := range []string{from, repo, home, data} {
 		if err := trust.CheckLocation(dir); err != nil {
 			return nil, err
 		}
 	}
 	if !unlinking {
-		if err := trust.CheckRepository(repo); err != nil {
+		if err := trust.CheckRepository(from); err != nil {
 			return nil, err
 		}
 		// Links live in home, so anyone who could write to it could
@@ -139,6 +156,11 @@ func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking 
 	if err := trust.CheckCreatable(data); err != nil {
 		return nil, err
 	}
+	rec, err := loadRecord(data)
+	if err != nil {
+		return nil, err
+	}
+	moved := movedLinks(rec.Homes[home], repo)
 	var plans []Plan
 	declared := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -168,7 +190,7 @@ func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking 
 		if selected != nil && !selected(target, source) {
 			continue
 		}
-		missing, err := checkSource(repo, source, unlinking)
+		missing, err := checkSource(from, filepath.Join(from, entry.Source), unlinking)
 		if err != nil {
 			return nil, err
 		}
@@ -184,12 +206,15 @@ func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking 
 		if err != nil {
 			return nil, err
 		}
+		if state == Conflict && moved.made(home, target, entry.Source) {
+			state = Relink
+		}
 		if missing && !unlinking {
 			state = NoSource
 		}
 		plans = append(plans, Plan{Source: source, Target: target, State: state})
 	}
-	found, err := orphans(repo, home, data, declared)
+	found, err := orphans(rec, repo, home, declared)
 	if err != nil {
 		return nil, err
 	}

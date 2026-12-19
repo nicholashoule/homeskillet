@@ -13,11 +13,11 @@ import (
 	"path/filepath"
 )
 
-// Create removes every Orphaned link and links every Missing target to its
-// source, writing one line per change to log, which may be nil to discard the
-// lines. It refuses to start if any plan is blocked, so a caller cannot apply
-// part of a set of entries that failed its checks. Callers then record the
-// result with Save.
+// Create removes every Orphaned link and links every Missing and Relink target
+// to its source, writing one line per change to log, which may be nil to
+// discard the lines. It refuses to start if any plan is blocked, so a caller
+// cannot apply part of a set of entries that failed its checks. Callers then
+// record the result with Save.
 //
 // A failed write to log stops Create with that error. The link it describes
 // already exists, and rerunning finishes the rest, but a run that cannot report
@@ -31,7 +31,7 @@ func Create(plans []Plan, log io.Writer) error {
 		return err
 	}
 	for _, plan := range plans {
-		if plan.State != Missing {
+		if plan.State != Missing && plan.State != Relink {
 			continue
 		}
 		// New parent directories are private. GnuPG warns unless ~/.gnupg is
@@ -39,6 +39,13 @@ func Create(plans []Plan, log io.Writer) error {
 		// listable by other users. Existing directories are left as they are.
 		if err := os.MkdirAll(filepath.Dir(plan.Target), 0o700); err != nil {
 			return err
+		}
+		// The link to replace leads nowhere, so nothing is lost if making the
+		// new one fails.
+		if plan.State == Relink {
+			if err := unlink(plan.Target); err != nil {
+				return err
+			}
 		}
 		// os.Symlink never replaces an existing file, so a target created after
 		// Prepare ran makes this fail rather than be overwritten. The link
@@ -54,18 +61,18 @@ func Create(plans []Plan, log io.Writer) error {
 	return nil
 }
 
-// Remove deletes every Linked and Orphaned target and reports each Conflict as
-// skipped, writing one line per target to log, which may be nil. Conflicts do
-// not block it: it only deletes symlinks that point at their own source, so
-// whatever else occupies a target is left alone while the other entries are
-// still removed. A failed write to log stops it, as in Create. Callers then
-// record the result with Save.
+// Remove deletes every Linked, Relink, and Orphaned target and reports each
+// Conflict as skipped, writing one line per target to log, which may be nil.
+// Conflicts do not block it: it only deletes symlinks that point at their own
+// source, so whatever else occupies a target is left alone while the other
+// entries are still removed. A failed write to log stops it, as in Create.
+// Callers then record the result with Save.
 func Remove(plans []Plan, log io.Writer) error {
 	log = orDiscard(log)
 	for _, plan := range plans {
 		var line string
 		switch plan.State {
-		case Linked, Orphaned:
+		case Linked, Relink, Orphaned:
 			if err := unlink(plan.Target); err != nil {
 				return err
 			}

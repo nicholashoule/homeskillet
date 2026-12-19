@@ -53,7 +53,7 @@ func names(t *testing.T, dir string) []string {
 func TestCheck(t *testing.T) {
 	repo, _ := repository(t, "home/.bashrc", "home/.config/git/config")
 	writeManifests(t, repo, map[string]string{
-		config.FileName: `{"setup": [{"name": "tools", "run": ["true"]}]}`,
+		config.FileName: `{"setup": [{"name": "tools", "run": ["true"], "creates": "tools"}]}`,
 	})
 	before := names(t, repo)
 	output, err := runCheckCommand(repo)
@@ -104,6 +104,46 @@ func TestCheckInputs(t *testing.T) {
 	output, err := runCheckCommand(repo)
 	if err == nil || output != "issue\tsetup step apt: input lists/gone is listed, but the repository has no such file\n" {
 		t.Fatalf("absent input: %q, %v", output, err)
+	}
+}
+
+// TestCheckRun checks that a word in run that names a file under home/ the
+// repository lacks is pointed out, that words that only look alike are not,
+// and that none fails the repository, as the step may be what makes the file.
+func TestCheckRun(t *testing.T) {
+	repo, _ := repository(t, "home/setup/uv.sh", "home/lists/apt")
+	writeManifests(t, repo, map[string]string{
+		config.FileName: `{"setup": [
+			{"name": "uv", "run": [["bash", "home/setup/uv.sh", "home/lists"], ["bash", "./home/setup/vu.sh"], ["bash", "home/setup/vu.sh"]], "creates": "x"},
+			{"name": "apt", "run": ["sh", "home/setup/uv.sh", "home/lists/atp"], "creates": "x"},
+			{"name": "clone", "run": ["git", "clone", "https://example.com/plugin", "home/plugin"], "creates": "x"},
+			{"name": "shell", "run": [["bash", "-c", "home/setup/uv.sh --all && true"], ["bash", "-c", "home/setup/*.sh"], ["bash", "-c", "home/a|home/b"]], "creates": "x"},
+			{"name": "fine", "run": ["home/setup/tool", "/home/you", "~/home/x", "--from=home/x", "home/../x", "home"], "creates": "x"}
+		]}`,
+	})
+	output, err := runCheckCommand(repo)
+	const rest = ", which the repository does not have; fix the name, unless a step makes it\n"
+	if want := "valid\t" + repo + "\nnote\tsetup step uv names home/setup/vu.sh" + rest + "note\tsetup step apt names home/lists/atp" + rest +
+		"note\tsetup step clone names home/plugin" + rest; err != nil || output != want {
+		t.Fatalf("got %v\n%s\nwant\n%s", err, output, want)
+	}
+}
+
+// TestCheckNotes checks that a step offered on every run is pointed out, to a
+// script and to a person, and fails nothing.
+func TestCheckNotes(t *testing.T) {
+	repo, _ := repository(t, "home/.bashrc", "packages")
+	writeManifests(t, repo, map[string]string{
+		config.FileName: `{"setup": [{"name": "update", "run": ["true"]}, {"name": "packages", "run": ["true"], "inputs": ["packages"]}, {"name": "uv", "run": ["true"], "provides": "uv"}]}`,
+	})
+	const note = "setup step update is offered on every run, as it has no creates, provides, or inputs"
+	if output, err := runCheckCommand(repo); err != nil || output != "valid\t"+repo+"\nnote\t"+note+"\n" {
+		t.Errorf("for a script: %v\n%s", err, output)
+	}
+	manifest, issues := checkRepository(repo)
+	var output bytes.Buffer
+	if err := (&view{}).check(&output, repo, manifest, issues); err != nil || !strings.Contains(output.String(), "\nNotes (1)\n  "+note+"\n\nValid: ") {
+		t.Errorf("for a person: %v\n%s", err, output.String())
 	}
 }
 

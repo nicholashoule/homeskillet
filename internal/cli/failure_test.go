@@ -12,9 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nicholashoule/homeskillet/internal/config"
 	"github.com/nicholashoule/homeskillet/internal/setup"
 )
 
@@ -33,6 +36,9 @@ func TestFailure(t *testing.T) {
 			"linking .bashrc: something broke\nremoving the temporary file: it was busy"},
 		{"failed step", &setup.StepError{Step: "uv", Err: errors.New("exit status 1")},
 			"setup step uv: exit status 1\n  its output above says why; fix that, then run setup again, naming uv to run only it", ""},
+		{"failed step before others", &setup.StepError{Step: "uv", NotReached: []string{"go", "fonts"}, Err: errors.New("exit status 1")},
+			"setup step uv: exit status 1\n  its output above says why; fix that, then run setup again, naming uv to run only it\n" +
+				"  not reached: go, fonts\n  to go on without uv, run setup again naming those", ""},
 		{"failed built-in step", &setup.StepError{Step: "git", Builtin: true, Err: errors.New("exit status 2")},
 			"step git: exit status 2\n  its output above says why; fix that, then run homeskillet prepare again", ""},
 		{"program not found", &setup.StepError{Step: "fonts", Err: fmt.Errorf("%q %w", "fc-cache", setup.ErrNotFound)},
@@ -60,6 +66,65 @@ func TestFailure(t *testing.T) {
 	var step *setup.StepError
 	if f := (failure{err: &setup.StepError{Step: "uv", Err: setup.ErrNotFound}}); !errors.As(f, &step) || !errors.Is(f, setup.ErrNotFound) {
 		t.Error("a failure hides its cause")
+	}
+}
+
+// failingWriter fails every write, as a closed pipe does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// TestExitStatus checks that a mistake in the command line exits with 2, and
+// what depends on the files there are with 1.
+func TestExitStatus(t *testing.T) {
+	repo, home := repository(t, "home/.bashrc")
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, config.FileName), []byte(`{"setup": [{"name": "uv", "run": ["true"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		want int
+		args []string
+	}{
+		{0, []string{"check", repo}},
+		{0, []string{"link", "--help"}},
+		{2, []string{"frobnicate"}},
+		{2, []string{"link", repo, "--bogus"}},
+		{2, []string{"link", repo, "--home"}},
+		{2, []string{"link", repo, "--home", ""}},
+		{2, []string{"status", repo, "--force"}},
+		{2, []string{"check", repo, "more"}},
+		{2, []string{"use"}},
+		{2, []string{"self", "frobnicate"}},
+		{2, []string{"completion", "fish"}},
+		{2, []string{"status", repo, "--home", home, "--platform", "beos"}},
+		{2, []string{"init", repo, "--quiet"}},
+		{2, []string{"init", repo, "--yes", "--platform", "beos"}},
+		{2, []string{"link", filepath.Join(repo, "none"), "--platform", "beos"}},
+		{2, []string{"backups", "--home", home, "--older-than", "soon"}},
+		{2, []string{"update", "0.3", "--home", home}},
+		{2, []string{"wsl", "link", "--bogus"}},
+		{1, []string{"link", filepath.Join(repo, "none")}},
+		{1, []string{"status", repo, "--home", filepath.Join(home, "none")}},
+		{1, []string{"link", repo, "--home", home}},
+		{1, []string{"link", repo, "none", "--home", home}},
+		{1, []string{"setup", repo, "vu", "--home", home}},
+		{1, []string{"use", "v9.9.9", "--home", home}},
+	} {
+		err := Run(context.Background(), test.args, nil, nil, nil)
+		if got := ExitStatus(err); got != test.want {
+			t.Errorf("%q: exits with %d, want %d: %v", test.args, got, test.want, err)
+		}
+	}
+	if err := Run(context.Background(), []string{"help"}, nil, failingWriter{}, nil); ExitStatus(err) != 1 {
+		t.Errorf("help that cannot be written: %v", err)
+	}
+	// A setup step that exits with 2 is a failure like any other.
+	step := &setup.StepError{Step: "uv", Err: errors.New("exit status 2")}
+	if got := ExitStatus(failure{err: step}); got != 1 {
+		t.Errorf("a failed step: exits with %d", got)
 	}
 }
 

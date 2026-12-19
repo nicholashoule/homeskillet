@@ -140,6 +140,12 @@ A valid repository ends with what it holds, such as `Valid: 3 files and 2 setup 
 `check` prints `valid` and the repository, or one `issue` line per issue, tab-separated, and exits nonzero when there
 are issues.
 
+What may be a mistake, or as you meant it, is a note, which fails nothing: a `note` line in a pipe or script, after
+`valid`. One points out a step with no `creates`, `provides`, or `inputs`, as `setup` offers it on every run. Another
+points out a word in `run` that names a file under `home/` the repository does not have, such as a misspelled script; it
+is right only when a step makes the file, as `git clone` does. Words for a shell to read, such as the command after
+`bash -c`, are not looked at.
+
 ## Files
 
 When the manifest lists `files`, exactly those are linked and `home/` gets no special treatment:
@@ -320,10 +326,12 @@ Run this step? [y/N]
 Steps run from the repository root, so repository scripts such as `setup/uv.sh` work. `HOME` and `HOMESKILLET_HOME` are
 set to the selected home, and on Windows `USERPROFILE` too, and `HOMESKILLET_REPO` to the repository; the rest of your
 environment is passed to the step as it is, so a step can use a proxy setting, and also any token you have set. A step
-without `creates`, `provides`, or `inputs` is offered on every run, so make it safe to repeat. A failing step stops
-setup; declined steps are skipped and the rest are still offered. `setup --yes` runs every pending step without asking,
-for unattended builds such as a Dockerfile; [safety.md](safety.md#setup-steps) explains what that does and does not
-allow.
+without `creates`, `provides`, or `inputs` is offered on every run, so make it safe to repeat. So is one that succeeds
+without making what its `creates` or `provides` names, as when the path is wrong; a `note` line after it says what is
+still missing. A failing step stops setup, since a later one may rely on it, and the error names the steps not reached,
+to name after `setup` if they can do without it; declined steps are skipped and the rest are still offered. `setup
+--yes` runs every pending step without asking, for unattended builds such as a Dockerfile;
+[safety.md](safety.md#setup-steps) explains what that does and does not allow.
 
 ### PATH
 

@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -41,6 +42,15 @@ const mirrorCommand = "__mirror"
 // the data directory, compare the stream with it and change nothing, or
 // write it to a temporary directory.
 var mirrorModes = []string{"update", "compare", "temporary"}
+
+// previewCommand is the hidden command wsl runs in a distribution for a dry
+// run when the copy there differs from the clone. The words after it are the
+// copy's path and then the command line to preview, which names a temporary
+// copy of the clone as its repository: that is where files are read, while
+// everything the dry run says is of the copy, as it will be once the command
+// itself has updated it (see invocation.from). It is not in commands, so help
+// and errors never offer it.
+const previewCommand = "__preview"
 
 // mirrorsDir is the data directory's directory of copies.
 const mirrorsDir = "mirrors"
@@ -200,6 +210,45 @@ func (inv invocation) wslOperands(operands []string) (invocation, error) {
 	return inv, nil
 }
 
+// parsePreview reads the arguments of previewCommand: the copy's path, and a
+// dry run of one of the commands that update it.
+func parsePreview(args []string) (invocation, error) {
+	usage := fmt.Errorf("usage: homeskillet %s COPY link|unlink|setup REPOSITORY --dry-run [OPTIONS]", previewCommand)
+	if len(args) < 2 || !filepath.IsAbs(args[0]) || filepath.Clean(args[0]) != args[0] || !config.Printable(args[0]) {
+		return invocation{}, usage
+	}
+	inv, err := parse(args[1:], io.Discard)
+	if err != nil {
+		return invocation{}, err
+	}
+	// Only a dry run may act on files that are not where it says they are.
+	if !inv.dryRun || !inv.repoGiven || !slices.Contains([]string{"link", "unlink", "setup"}, inv.command) {
+		return invocation{}, usage
+	}
+	inv.wsl = &wslOptions{previewOf: args[0]}
+	return inv, nil
+}
+
+// from returns the directory the files of repo, the repository loaded for inv,
+// are read from, and the repository inv acts on: repo both times, or under
+// previewCommand the temporary copy and the copy it stands in for.
+func (inv invocation) from(repo string) (files, repository string) {
+	if inv.wsl != nil && inv.wsl.previewOf != "" {
+		return repo, inv.wsl.previewOf
+	}
+	return repo, repo
+}
+
+// sameStatus returns the error for another homeskillet that wsl ran, on the
+// other side, and that failed with exit after saying why: one that exits with
+// the same status (see ExitStatus).
+func sameStatus(exit *exec.ExitError) error {
+	if exit.ExitCode() == statusUsage {
+		return reportedError{usageError{exit}}
+	}
+	return reportedError{exit}
+}
+
 // linuxPath reports whether a repository given to wsl is a path in the
 // distribution, starting with / or ~, rather than a Windows clone to copy.
 func linuxPath(p string) bool {
@@ -265,14 +314,17 @@ func versionOf(output string) string {
 // be out of date before anyone read it, and is left out. And self install
 // checks the PATH wsl.exe gives it, which no shell startup file has set, so
 // its note that a directory is missing from PATH says nothing about the
-// user's shells, and becomes advice that claims nothing.
-func installNotes(installed, distribution string) string {
+// user's shells. onPath asks one of those instead: the note goes when the
+// shell has the directory, and otherwise becomes advice that claims nothing,
+// since a shell that could not be asked may have it too.
+func installNotes(installed, distribution string, onPath func(dir string) bool) string {
 	var notes strings.Builder
 	for line := range strings.Lines(installed) {
 		text := strings.TrimSuffix(line, "\n")
 		bin, missing := missingFromPath(text)
 		switch {
 		case install.AboutRunning(text):
+		case missing && onPath(bin):
 		case missing:
 			_, _ = fmt.Fprintf(&notes, "note\tif a new shell in %s cannot run homeskillet, add %s to PATH in your shell startup file\n", distribution, bin) // a strings.Builder never fails to write
 		default:
@@ -280,6 +332,18 @@ func installNotes(installed, distribution string) string {
 		}
 	}
 	return notes.String()
+}
+
+// hasDirectory reports whether output, what a shell wrote as it started and
+// then its PATH, holds a PATH with dir in it. Startup files may write lines of
+// their own, so every line is read as if it were the PATH.
+func hasDirectory(output, dir string) bool {
+	for line := range strings.Lines(output) {
+		if slices.Contains(strings.Split(strings.TrimRight(line, "\r\n"), ":"), dir) {
+			return true
+		}
+	}
+	return false
 }
 
 // missingFromPath returns the directory a line, without its newline, says is
@@ -338,7 +402,8 @@ type copyRecord struct {
 const maxRecord = 64 << 10
 
 // runMirror receives a copy of a repository on input, for mirrorCommand, and
-// writes where it is, or for compare how it differs from the copy there is.
+// writes where it is, or for compare how it differs from the copy there is, on
+// one line and then one for each change named (see mirror.Compare).
 // Copies live in the data directory's mirrors, private like the rest of it,
 // or for temporary in a new directory of their own.
 func runMirror(inv invocation, input io.Reader, output io.Writer) error {
@@ -360,11 +425,17 @@ func runMirror(inv invocation, input io.Reader, output io.Writer) error {
 			_, err := fmt.Fprintln(output, "none")
 			return err
 		}
-		diff, err := mirror.Compare(input, copied)
+		diff, changes, err := mirror.Compare(input, copied)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(output, "%d %d %d %s\n", diff.Added, diff.Changed, diff.Removed, copied)
+		// Built whole, then written once, so the one write error is the only one.
+		var found strings.Builder
+		fmt.Fprintf(&found, "%d %d %d %s\n", diff.Added, diff.Changed, diff.Removed, copied)
+		for _, change := range changes {
+			fmt.Fprintf(&found, "%s %s\n", change.What, displayPath(change.Path))
+		}
+		_, err = io.WriteString(output, found.String())
 		return err
 	}
 	updated, err := mirror.Update(input, parent, inv.operand)

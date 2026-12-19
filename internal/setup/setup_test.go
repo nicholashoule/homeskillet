@@ -179,6 +179,37 @@ func TestRunYesSkipsPromptsAndDoneSteps(t *testing.T) {
 	}
 }
 
+// TestRunSaysWhatAStepDidNotMake checks that a step that succeeds without
+// making what its creates or provides names is reported so, since a wrong path
+// in the manifest would otherwise show only as a step offered on every run.
+func TestRunSaysWhatAStepDidNotMake(t *testing.T) {
+	nothing := config.Commands{{"sh", "-c", ":"}}
+	both := touch("both")
+	both.Creates, both.Provides = "both", "no-such-tool"
+	for _, test := range []struct {
+		step config.Step
+		note string
+	}{
+		{config.Step{Name: "creates", Run: nothing, Creates: "absent"}, "note\tcreates ran, but HOME/absent is still missing, so setup will offer it again\n"},
+		{config.Step{Name: "provides", Run: nothing, Provides: "no-such-tool"}, "note\tprovides ran, but the program no-such-tool is still not found, so setup will offer it again unless a new shell finds it\n"},
+		{config.Step{Name: "either", Run: nothing, Creates: "absent", Provides: "no-such-tool"}, "note\teither ran, but HOME/absent and the program no-such-tool are still missing, so setup will offer it again unless a new shell finds it\n"},
+		{both, ""},
+		{touch("neither"), ""},
+	} {
+		repo, home := fixture(t, test.step)
+		var output bytes.Buffer
+		if err := Run(context.Background(), prepare(t, []config.Step{test.step}, repo, home), Options{
+			Repo: repo, Home: home, Yes: true, Output: &output, Errors: io.Discard,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want := "ran\t" + test.step.Name + "\n" + strings.Replace(test.note, "HOME/", home+string(filepath.Separator), 1)
+		if _, got, _ := strings.Cut(output.String(), "  in:"); !strings.HasSuffix(got, "\n"+want) {
+			t.Errorf("%s: got\n%s\nwant at the end\n%s", test.step.Name, output.String(), want)
+		}
+	}
+}
+
 func TestRunEnvironment(t *testing.T) {
 	steps := []config.Step{{Name: "env", Run: config.Commands{{"sh", "-c",
 		`printf '%s\n' "$(pwd -P)" "$HOME" "$HOMESKILLET_HOME" "$HOMESKILLET_REPO" > "$HOME/env"`}}}}
@@ -260,8 +291,9 @@ func TestRunStopsAtFailure(t *testing.T) {
 	err := Run(context.Background(), prepare(t, steps, repo, home), Options{
 		Repo: repo, Home: home, Yes: true, Output: io.Discard, Errors: io.Discard,
 	})
-	if err == nil || !strings.Contains(err.Error(), "setup step fail") {
-		t.Fatalf("failure not reported: %v", err)
+	var failed *StepError
+	if !errors.As(err, &failed) || failed.Step != "fail" || !slices.Equal(failed.NotReached, []string{"after"}) {
+		t.Fatalf("failure not reported: %+v", err)
 	}
 	if exists(filepath.Join(home, "after")) {
 		t.Fatal("ran a step after a failure")

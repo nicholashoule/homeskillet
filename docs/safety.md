@@ -4,14 +4,14 @@ What homeskillet refuses to do, and why. [architecture.md](architecture.md) desc
 
 ## Links and Conflicts
 
-`status` reports `missing`, `linked`, `conflict`, or `no-source` (the source file is absent) for each entry, and
-`orphaned` for a link homeskillet made earlier for a file the repository no longer has (see below). Existing files,
-directories, and unrelated symlinks are never overwritten or deleted, even if their contents match a source. Conflicts
-and sources absent from the repository make `status` and `link` exit nonzero, and `link` then changes nothing. Escaping
-paths, overlapping targets, source symlinks resolving outside the repository, symlinked target parents, and paths or
-file names containing control or formatting characters are rejected. Any other name, such as `rm -rf` or `$(touch x)`,
-is only a name: homeskillet makes links with system calls and never hands a name to a shell. Put `--` before a file name
-that starts with `-`, as in `homeskillet unlink ~/dotfiles -- -rf`.
+`status` reports `missing`, `linked`, `conflict`, or `no-source` (the source file is absent) for each entry, `orphaned`
+for a link homeskillet made earlier for a file the repository no longer has (see below), and `relink` for one it made
+before the repository was moved. Existing files, directories, and unrelated symlinks are never overwritten or deleted,
+even if their contents match a source. Conflicts and sources absent from the repository make `status` and `link` exit
+nonzero, and `link` then changes nothing. Escaping paths, overlapping targets, source symlinks resolving outside the
+repository, symlinked target parents, and paths or file names containing control or formatting characters are rejected.
+Any other name, such as `rm -rf` or `$(touch x)`, is only a name: homeskillet makes links with system calls and never
+hands a name to a shell. Put `--` before a file name that starts with `-`, as in `homeskillet unlink ~/dotfiles -- -rf`.
 
 An empty option value or argument, as from an unset variable in `--home "$SCRATCH"` or `unlink ~/dotfiles "$FILE"`, is
 refused. Read as the default, it would mean your real home, or every file.
@@ -115,8 +115,17 @@ Anything else at a listed target is reported as `skipped` and left alone, and th
 `unlink` skips the ownership checks of the repository and home, and looks at no source, so it can clean up after a
 source that was deleted or replaced, or a repository whose permissions went wrong. It still requires a private data
 directory, checked before anything changes: the record there decides which links are homeskillet's, and `unlink` must
-save it afterward. `unlink` does not remove sources or parent directories, or restore backups. Unlink before moving or
-deleting a configuration clone.
+save it afterward. `unlink` does not remove sources or parent directories, or restore backups. Unlink before deleting a
+configuration clone.
+
+A clone can be moved: `link` from its new place points its links there, and `unlink` from there removes them. Only a
+link homeskillet recorded making is taken for one of those, still as it was made, from a repository no longer where the
+record says, to the same file in it. So is one from a different repository that is gone and had that file, such as one
+on a drive not mounted now. Its link led nowhere, but once that repository is back, linking it again reports a conflict,
+as for any file two repositories both have; `link --force` settles which one has it. Any other link is a conflict. A
+link to a file the clone no longer has stays, as nothing then says that it was this clone's; remove it by hand. Links
+in WSL to the copy of a Windows clone are conflicts after that clone moves, since the copy is still there: run
+`homeskillet wsl unlink` before moving it, or `homeskillet wsl link --force` after.
 
 Removing or renaming a file under `home/`, or a manifest entry, needs no unlinking first. After each `link` and
 `unlink`, homeskillet records the links it made in `links.json` in its data directory. When the repository stops
@@ -140,7 +149,9 @@ A setup step is code from the repository, which may be someone else's, so `setup
 - Each pending step is shown exactly as it will run, with its arguments quoted and its working directory, before you are
   asked; a step with several commands shows them all and is approved once. Only `y` or `yes` runs it. Anything else,
   including end of input, declines, so a closed or empty redirected input never approves by accident; `echo y |` is an
-  approval. A step that is done is listed with the file that shows it, never silently skipped.
+  approval. At a terminal, only what you type once the question is there answers it: anything typed before, as while an
+  earlier step still runs, is discarded. A step that is done is listed with the file that shows it, never silently
+  skipped.
 - Commands run without a shell unless the step names one, so you see any pipeline or substitution in the review.
 - Setup names and arguments cannot contain control or formatting characters, which could hide part of a command from the
   review.

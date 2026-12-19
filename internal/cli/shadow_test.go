@@ -126,7 +126,7 @@ func TestShadowNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	if err := runLinks(inv, manifest.Files, repo, home, filepath.Join(home, ".local", "share", "homeskillet"), &output, new(bytes.Buffer), &view{}); err != nil {
+	if err := runLinks(inv, manifest.Files, reading{from: repo, repo: repo}, home, filepath.Join(home, ".local", "share", "homeskillet"), &output, new(bytes.Buffer), &view{}); err != nil {
 		t.Fatal(err)
 	}
 	if want := "Shadowing commands (1): a shell runs these first; link them only from a repository you trust\n  " + target + "  instead of " + other; !strings.Contains(output.String(), want) {
