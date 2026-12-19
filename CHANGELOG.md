@@ -8,10 +8,19 @@ notes on GitHub, so entries say what you can now do, not what was committed; ear
 
 ## [Unreleased]
 
+## [0.7.0]
+
+homeskillet 0.7.0 handles more of what goes wrong in daily use: links follow a clone you moved, `setup` no longer takes
+what you typed during one step as the answer to the next, dry runs under `homeskillet wsl` show what would really
+happen, and more errors say what to do next. A script that tests for an exit status of exactly 1 may need a change: a
+mistake in the command line now exits with 2.
+
 ### Added
 
 - Move your clone, then run `homeskillet link` from its new place: its links now point there. They were reported as
   conflicts before. Without a repository named, the other commands now say that it is gone and how to link it (#38).
+- Move a Windows clone you linked into WSL, then run `homeskillet wsl link` from its new place: its links in WSL follow
+  too. homeskillet leaves its old copy of the clone in WSL, and says where it is, so you can delete it (#47).
 - `homeskillet check` points out, in a note that fails nothing, a setup step that names a file under `home/` the
   repository does not have, such as a misspelled script, and a step that is offered on every run (#35, #46).
 - `homeskillet update` on Windows ends by naming `homeskillet wsl install` where there is a WSL distribution, since
@@ -40,21 +49,13 @@ notes on GitHub, so entries say what you can now do, not what was committed; ear
 - `homeskillet wsl install` asks your shell in the distribution whether `~/.local/bin` is on `PATH`, and leaves out the
   note about adding it when it is (#43).
 
-## [0.6.1]
-
-homeskillet 0.6.1 is a small hardening release, from code scanning findings: `init` now has the JSON encoder write its
-whole starter manifest, so no value in it is put between quotes by hand.
-
-### Changed
-
-- The starter manifest `init` writes is laid out by the JSON encoder, which puts each platform in its `platforms` list
-  on a line of its own ([docs/manifest.md](docs/manifest.md#creating-one)).
-
 ## Earlier Releases
 
 Each release keeps its notes on its GitHub Release; see [all
 releases](https://github.com/nicholashoule/homeskillet/releases).
 
+- [0.6.1](https://github.com/nicholashoule/homeskillet/releases/tag/v0.6.1): `init` writing its whole starter manifest
+  with the JSON encoder.
 - [0.6.0](https://github.com/nicholashoule/homeskillet/releases/tag/v0.6.0): a `C:\` with Modify for signed-in users no
   longer stopping every command on Windows, and `--allow-open-profile`.
 - [0.5.1](https://github.com/nicholashoule/homeskillet/releases/tag/v0.5.1): `install` putting its folder on the Path on
@@ -71,5 +72,5 @@ releases](https://github.com/nicholashoule/homeskillet/releases).
   `check`, and `backups`.
 - [0.1.1](https://github.com/nicholashoule/homeskillet/releases/tag/v0.1.1): the first release, for Linux and macOS.
 
-[Unreleased]: https://github.com/nicholashoule/homeskillet/compare/v0.6.1...HEAD
-[0.6.1]: https://github.com/nicholashoule/homeskillet/releases/tag/v0.6.1
+[Unreleased]: https://github.com/nicholashoule/homeskillet/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/nicholashoule/homeskillet/releases/tag/v0.7.0

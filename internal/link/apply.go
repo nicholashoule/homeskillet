@@ -7,6 +7,7 @@
 package link
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,23 +41,37 @@ func Create(plans []Plan, log io.Writer) error {
 		if err := os.MkdirAll(filepath.Dir(plan.Target), 0o700); err != nil {
 			return err
 		}
-		// The link to replace leads nowhere, so nothing is lost if making the
-		// new one fails.
-		if plan.State == Relink {
-			if err := unlink(plan.Target); err != nil {
-				return err
-			}
-		}
 		// os.Symlink never replaces an existing file, so a target created after
 		// Prepare ran makes this fail rather than be overwritten. The link
 		// stores the absolute source path, so it stays valid wherever the
 		// homeskillet binary is moved or rebuilt.
-		if err := os.Symlink(plan.Source, plan.Target); err != nil {
+		symlink := os.Symlink
+		if plan.State == Relink {
+			symlink = relink
+		}
+		if err := symlink(plan.Source, plan.Target); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintf(log, "linked\t%s -> %s\n", plan.Target, plan.Source); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// relink points target, a link Prepare found to be homeskillet's own, at
+// source. A link to a stale copy still works (see PrepareFrom), so it is put
+// back should making the new one fail.
+func relink(source, target string) error {
+	old, err := os.Readlink(target)
+	if err != nil {
+		return err
+	}
+	if err := unlink(target); err != nil {
+		return err
+	}
+	if err := os.Symlink(source, target); err != nil {
+		return errors.Join(err, os.Symlink(old, target))
 	}
 	return nil
 }

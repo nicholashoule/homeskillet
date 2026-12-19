@@ -52,11 +52,13 @@ A command runs in this order:
    rather than the first returned. `wsl` (see wsl_windows.go) passes the command on to the Linux build in a
    distribution, after copying a Windows clone there through the hidden `__mirror` command (see wsl.go and package
    mirror), which that build runs on the copy it receives, or for a dry run when the clone has changed, through the
-   hidden `__preview` command, which reads a temporary copy in the place of the one it stands in for; `wsl install`
-   records itself there through the hidden `__windows-build` command, and the Linux build's `wsl` hands over to that
-   recorded program (see wsl_unix.go). The rest refuse a home directory that fails `trust.CheckLocation`; `self` then
-   continues as described under [Installing homeskillet](#installing-homeskillet), and `backups` lists, or purges once
-   approved, the data directory's backups (see backups.go).
+   hidden `__preview` command, which reads a temporary copy in the place of the one it stands in for. When the Windows
+   clone of another copy linked there is gone, as after it moved, the command runs through the hidden `__moved` command,
+   which names those copies (`afterMove`); `wsl install` records itself there through the hidden `__windows-build`
+   command, and the Linux build's `wsl` hands over to that recorded program (see wsl_unix.go). The rest refuse a home
+   directory that fails `trust.CheckLocation`; `self` then continues as described under [Installing
+   homeskillet](#installing-homeskillet), and `backups` lists, or purges once approved, the data directory's backups
+   (see backups.go).
 2. `canonicalDirectory` resolves the repository and existing home directory, with a leading `~` as the user's home,
    which no shell expands in `cmd`. Packages link and trust compare path strings, which is only sound for canonical
    paths. The resolved repository must pass `trust.CheckLocation`. A current directory it refuses, when no repository is
@@ -261,7 +263,9 @@ Like `link.Prepare`, each command checks everything before changing anything, an
   that order, must pass `trust.CheckLocation` and the ownership rules and may not be inside the repository. No link
   target may be inside it.
 - A link to replace because its repository moved must be one the record lists at that target, still naming its recorded
-  source, in a repository directory that no longer exists, and its source's path in the repository must be the entry's.
+  source, in a repository directory that no longer exists, or in `wsl`'s copy of a Windows clone that no longer exists on
+  a drive that does (`goneClones`), and its source's path in the repository must be the entry's. Only the link changes:
+  no copy of a clone is deleted because the clone is gone.
 
 Files homeskillet parses are read with size limits: 1 MiB for each manifest, 64 KiB for a `build.json`, 4 KiB for
 `update.json`, and, for `update`, 64 KiB for a release's `SHA256SUMS` and 64 MiB for a build; a copy sent

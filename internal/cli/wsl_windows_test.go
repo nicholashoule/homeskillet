@@ -1,12 +1,13 @@
 // Tests of the parts of wsl on Windows that need no WSL: reading a release's
-// SHA256SUMS, saying how a copy differs from its clone, and refusing a --from
-// file that is not a Linux build.
+// SHA256SUMS, saying how a copy differs from its clone, telling which clones are
+// gone, and refusing a --from file that is not a Linux build.
 
 package cli
 
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,33 @@ func TestExistingCopy(t *testing.T) {
 	}
 	if _, _, err := existingCopy("garbled", `C:\dotfiles`, "Ubuntu", false, new(strings.Builder)); err == nil {
 		t.Error("garbled counts accepted")
+	}
+}
+
+// TestGoneClones checks which copies count as left behind: those whose Windows
+// clone is not there although its drive is, and no others.
+func TestGoneClones(t *testing.T) {
+	unplugged := ""
+	for letter := 'Z'; letter > 'C' && unplugged == ""; letter-- {
+		if _, err := os.Stat(string(letter) + `:\`); err != nil {
+			unplugged = string(letter) + `:\dotfiles`
+		}
+	}
+	there := t.TempDir()
+	gone := filepath.Join(there, "moved away", "dotfiles")
+	sources := "here-1 " + there + "\n" +
+		"gone-2 " + gone + "\r\n" +
+		"share-3 \\\\localhost\\nowhere\\dotfiles\n" +
+		"unplugged-8 " + unplugged + "\n" +
+		"relative-4 dotfiles\n" +
+		"../up-5 " + gone + "\n" +
+		"bare-6\n" +
+		"gone-7 " + gone + "\n"
+	if got := goneClones(sources); !slices.Equal(got, []string{"gone-2", "gone-7"}) {
+		t.Errorf("got %q", got)
+	}
+	if got := goneClones(""); got != nil {
+		t.Errorf("with no copies: %q", got)
 	}
 }
 

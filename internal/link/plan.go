@@ -54,6 +54,7 @@ const (
 	// Relink means the target is a link homeskillet made, as its record shows,
 	// to the same file of a repository that is no longer where it was, so the
 	// link leads nowhere: this one is that repository moved, or cloned again.
+	// So is a link to a copy of such a repository (see PrepareFrom's stale).
 	// Create points the link here, and Remove deletes it.
 	Relink State = "relink"
 )
@@ -114,7 +115,7 @@ func Prepare(entries []config.Entry, repo, home, data string, unlinking bool) ([
 // problem with one file never blocks acting on another. Every entry still
 // counts as declared, so an unselected one is never reported as orphaned.
 func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking bool, selected func(target, source string) bool) ([]Plan, error) {
-	return PrepareFrom(entries, repo, repo, home, data, unlinking, selected)
+	return PrepareFrom(entries, repo, repo, home, data, unlinking, selected, nil)
 }
 
 // PrepareFrom is PrepareSelected for repo as it will be once it holds what
@@ -122,8 +123,12 @@ func PrepareSelected(entries []config.Entry, repo, home, data string, unlinking 
 // the plans' sources, the links in home, and the record, is repo's. It is for
 // a preview only, since a plan may name a source repo does not have yet. from
 // must be absolute and canonical, as repo must, and gets the same checks; with
-// from repo itself, it is PrepareSelected.
-func PrepareFrom(entries []config.Entry, from, repo, home, data string, unlinking bool, selected func(target, source string) bool) ([]Plan, error) {
+// from repo itself and no stale, it is PrepareSelected.
+//
+// stale names repositories to take for gone although they are there: copies
+// homeskillet made of a repository that is gone itself, so that links to them
+// are to be relinked rather than in conflict (see Relink).
+func PrepareFrom(entries []config.Entry, from, repo, home, data string, unlinking bool, selected func(target, source string) bool, stale []string) ([]Plan, error) {
 	// Even unlinking stays out of system directories: removing links there
 	// is no more homeskillet's business than creating them.
 	for _, dir := range []string{from, repo, home, data} {
@@ -160,7 +165,7 @@ func PrepareFrom(entries []config.Entry, from, repo, home, data string, unlinkin
 	if err != nil {
 		return nil, err
 	}
-	moved := movedLinks(rec.Homes[home], repo)
+	moved := movedLinks(rec.Homes[home], repo, stale)
 	var plans []Plan
 	declared := make([]string, 0, len(entries))
 	for _, entry := range entries {
