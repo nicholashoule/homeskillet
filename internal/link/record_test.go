@@ -44,7 +44,7 @@ func save(t *testing.T, repo, home, data string, plans []Plan) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(repo, home, data, refreshed, false); err != nil {
+	if err := Save(repo, home, data, refreshed, false, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -310,7 +310,7 @@ func TestScopedSaveKeepsOtherLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(repo, home, dataDir(home), refreshed, true); err != nil {
+	if err := Save(repo, home, dataDir(home), refreshed, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := recordedTargets(t, home)[repo]; len(got) != 1 || got[0] != "b" {
@@ -419,6 +419,80 @@ func TestRelinkThenBack(t *testing.T) {
 	plans, err := Prepare(entries, repo, home, dataDir(home), false)
 	if err != nil || !slices.Equal(states(plans), []State{Conflict}) {
 		t.Fatalf("got %v, %v", states(plans), err)
+	}
+}
+
+// TestRelinkStale checks that a repository the caller calls stale, a copy of one
+// that is gone, counts as gone while it is there: its links are relinked and
+// forgotten, the copy itself is left alone, and a link nobody recorded stays a
+// conflict.
+func TestRelinkStale(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}, {Source: "b", Target: "b"}}
+	for _, unlinking := range []bool{false, true} {
+		old, home := fixture(t, entries...)
+		apply(t, entries[:1], old, home, false)
+		if err := os.Symlink(filepath.Join(old, "b"), filepath.Join(home, "b")); err != nil {
+			t.Fatal(err)
+		}
+		repo := filepath.Join(filepath.Dir(old), "new")
+		if err := os.CopyFS(repo, os.DirFS(old)); err != nil {
+			t.Fatal(err)
+		}
+		prepare := func(entries []config.Entry, stale ...string) []Plan {
+			t.Helper()
+			plans, err := PrepareFrom(entries, repo, repo, home, dataDir(home), unlinking, nil, stale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return plans
+		}
+		if got := states(prepare(entries)); !slices.Equal(got, []State{Conflict, Conflict}) {
+			t.Fatalf("with no copy stale: %v", got)
+		}
+		if got := states(prepare(entries, old)); !slices.Equal(got, []State{Relink, Conflict}) {
+			t.Fatalf("with the old copy stale: %v", got)
+		}
+		plans := prepare(entries[:1], old)
+		change := Create
+		if unlinking {
+			change = Remove
+		}
+		if err := change(plans, nil); err != nil {
+			t.Fatal(err)
+		}
+		refreshed, err := Refresh(plans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Save(repo, home, dataDir(home), refreshed, false, []string{old}); err != nil {
+			t.Fatal(err)
+		}
+		got := recordedTargets(t, home)
+		if _, ok := got[old]; ok || (len(got[repo]) == 1) == unlinking {
+			t.Fatalf("unlinking %v: record %v", unlinking, got)
+		}
+		for _, file := range []string{"a", "b"} {
+			if _, err := os.Stat(filepath.Join(old, file)); err != nil {
+				t.Fatalf("the old copy was changed: %v", err)
+			}
+		}
+	}
+}
+
+// TestRelinkPutsBack checks that a link to be relinked is still there when the
+// new one cannot be made, since a link to a stale copy works.
+func TestRelinkPutsBack(t *testing.T) {
+	requireSymlinks(t)
+	entries := []config.Entry{{Source: "a", Target: "a"}}
+	old, home := fixture(t, entries...)
+	apply(t, entries, old, home, false)
+	target := filepath.Join(home, "a")
+	if err := Create([]Plan{{Source: "no\x00name", Target: target, State: Relink}}, nil); err == nil {
+		t.Fatal("linked to a name no file can have")
+	}
+	if destination, err := os.Readlink(target); err != nil || destination != filepath.Join(old, "a") {
+		t.Fatalf("linked to %q, %v, want the old link back", destination, err)
 	}
 }
 

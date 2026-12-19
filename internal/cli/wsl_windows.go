@@ -66,7 +66,11 @@ func runWSL(ctx context.Context, inv invocation, input io.Reader, output, diagno
 			return err
 		}
 		defer cleanup()
-		args = onCopy
+		moved, err := afterMove(ctx, runner, command, inv)
+		if err != nil {
+			return err
+		}
+		args = slices.Concat(moved, onCopy)
 	}
 	args = append(append([]string{command}, args...), inv.wsl.forward...)
 	return ranInWSL(runner.Run(ctx, input, output, diagnostics, args...))
@@ -186,6 +190,51 @@ func copyRepository(ctx context.Context, runner wsl.Runner, command string, inv 
 		return nil, none, fmt.Errorf("the temporary copy is at %q, not where it should be", copied)
 	}
 	return append(preview, inv.sub, copied), func() { _, _ = runner.Output(context.WithoutCancel(ctx), nil, "rm", "-rf", "--", dir) }, nil
+}
+
+// afterMove returns the words to put before inv's command in the distribution
+// when Windows clones whose copies are linked there are gone, as after one
+// moved (see movedCommand): none when every clone is there, or for setup,
+// which looks at no link.
+func afterMove(ctx context.Context, runner wsl.Runner, command string, inv invocation) ([]string, error) {
+	if inv.sub == "setup" {
+		return nil, nil
+	}
+	sources, err := runner.Output(ctx, nil, append([]string{command, mirrorCommand, "sources"}, mirrorOptions(inv)...)...)
+	if err != nil {
+		return nil, err
+	}
+	gone := goneClones(sources)
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	return []string{movedCommand, strings.Join(gone, ",")}, nil
+}
+
+// goneClones reads what mirrorCommand's sources wrote, and returns the names of
+// the copies whose Windows clones are no longer there. One that cannot be
+// looked at counts as there, and so does one on a drive that is not there now,
+// unlike a repository linked here: the links in the distribution lead to the
+// copy, so they still work, and are not for another repository to take. Windows
+// reports a server that does not answer as a path that does not exist, so the
+// drive is looked at first. Only a path on a drive is looked at: to look at one
+// on a network share would sign in to whatever server it names.
+func goneClones(sources string) []string {
+	var gone []string
+	for line := range strings.Lines(sources) {
+		name, clone, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		drive := filepath.VolumeName(clone)
+		if !mirror.ValidName(name) || !filepath.IsAbs(clone) || len(drive) != len("C:") {
+			continue
+		}
+		if _, err := os.Stat(drive + `\`); err != nil {
+			continue
+		}
+		if _, err := os.Lstat(clone); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, name)
+		}
+	}
+	return gone
 }
 
 // windowsRepository returns the Windows clone wsl copies, canonical and in a

@@ -123,9 +123,15 @@ link homeskillet recorded making is taken for one of those, still as it was made
 record says, to the same file in it. So is one from a different repository that is gone and had that file, such as one
 on a drive not mounted now. Its link led nowhere, but once that repository is back, linking it again reports a conflict,
 as for any file two repositories both have; `link --force` settles which one has it. Any other link is a conflict. A
-link to a file the clone no longer has stays, as nothing then says that it was this clone's; remove it by hand. Links
-in WSL to the copy of a Windows clone are conflicts after that clone moves, since the copy is still there: run
-`homeskillet wsl unlink` before moving it, or `homeskillet wsl link --force` after.
+link to a file the clone no longer has stays, as nothing then says that it was this clone's; remove it by hand.
+
+A Windows clone linked into WSL can be moved too, with `homeskillet wsl link` or `wsl unlink` from its new place. Links
+there lead to homeskillet's own copy of the clone, and each place a clone has been gets a copy of its own, so the copy
+of a clone that is gone from Windows counts as gone as well, under the same rules but one: a clone on a drive that is
+not connected counts as there, since its links in WSL still work. homeskillet never deletes that old copy: once no link
+leads to it, `link` or `unlink` says where it is, and you can delete it. Until then, `status`, `link`, and `unlink` name
+the links to it that the clone has no file for. Run without `wsl` in WSL, homeskillet cannot tell that the clone is
+gone, so links to the old copy are conflicts there.
 
 Removing or renaming a file under `home/`, or a manifest entry, needs no unlinking first. After each `link` and
 `unlink`, homeskillet records the links it made in `links.json` in its data directory. When the repository stops

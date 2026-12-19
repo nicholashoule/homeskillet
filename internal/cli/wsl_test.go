@@ -9,7 +9,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -284,6 +286,183 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// TestMovedClone links a copy of a Windows clone, as wsl does in a
+// distribution, then a copy of the same clone under another name, as after it
+// moved, through movedCommand, which says the first one's clone is gone. The
+// links to the first are relinked or unlinked, and the copy itself is left, and
+// named once nothing leads to it.
+func TestMovedClone(t *testing.T) {
+	requireSymlinks(t)
+	const before, after = `C:\before`, `C:\after`
+	repo, home := repository(t, "home/.one", "home/.two")
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		var stream, output, diagnostics bytes.Buffer
+		if slices.Contains(args, "update") || slices.Contains(args, "temporary") {
+			if err := mirror.Send(context.Background(), &stream, repo); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := Run(context.Background(), append(args, "--home", home), &stream, &output, &diagnostics)
+		return output.String(), diagnostics.String(), err
+	}
+	must := func(args ...string) (string, string) {
+		t.Helper()
+		output, diagnostics, err := run(args...)
+		if err != nil {
+			t.Fatalf("%q: %v\n%s%s", args, err, output, diagnostics)
+		}
+		return output, diagnostics
+	}
+	update := func(name, clone string) string {
+		t.Helper()
+		output, _ := must(mirrorCommand, "update", name, clone)
+		return strings.TrimSpace(output[strings.LastIndex(output, " ")+1:])
+	}
+	sources := func(want string) {
+		t.Helper()
+		if got, _ := must(mirrorCommand, "sources"); got != want {
+			t.Fatalf("sources: %q, want %q", got, want)
+		}
+	}
+	sources("")
+	old := update("r-1", before)
+	// A copy nothing leads to is not listed: whether its clone is gone changes
+	// nothing.
+	sources("")
+	must("link", old)
+	sources("r-1 " + before + "\n")
+
+	copied := update("r-2", after)
+	if output, _, err := run("status", copied); err == nil || strings.Count(output, "conflict\t") != 2 {
+		t.Fatalf("status with nothing said of the old copy: %v\n%s", err, output)
+	}
+	relinked := func(output string) bool {
+		return strings.Count(output, "relink\t") == 2 && strings.Contains(output, filepath.Join(copied, "home", ".one")+"\n")
+	}
+	temporary, _ := must(mirrorCommand, "temporary", "r-2")
+	temporary = strings.TrimSpace(temporary)
+	defer os.RemoveAll(filepath.Dir(temporary)) //nolint:errcheck // a temporary directory the test made
+	for _, args := range [][]string{
+		{movedCommand, "r-1", "status", copied},
+		{movedCommand, "r-0,r-1", "link", copied, "--dry-run"},
+		{movedCommand, "r-1", previewCommand, copied, "link", temporary, "--dry-run"},
+	} {
+		if output, diagnostics := must(args...); !relinked(output) || diagnostics != "" {
+			t.Errorf("%q:\n%s%s", args, output, diagnostics)
+		}
+	}
+
+	// One file at a time, the old copy is named only once its last link went.
+	if output, diagnostics := must(movedCommand, "r-1", "link", copied, ".one"); !strings.HasPrefix(output, "linked\t") || diagnostics != "" {
+		t.Fatalf("linking one file:\n%s%s", output, diagnostics)
+	}
+	sources("r-1 " + before + "\nr-2 " + after + "\n")
+	left := "homeskillet: no link leads to the old copy of " + before + " now; homeskillet leaves it, and you can delete it: " + displayPath(old) + "\n"
+	if _, diagnostics := must(movedCommand, "r-1", "link", copied); diagnostics != left {
+		t.Fatalf("linking the rest said %q, want %q", diagnostics, left)
+	}
+	sources("r-2 " + after + "\n")
+	if destination, err := os.Readlink(filepath.Join(home, ".two")); err != nil || destination != filepath.Join(copied, "home", ".two") {
+		t.Fatalf("linked to %q, %v", destination, err)
+	}
+
+	// Back at the first place, unlinking removes the links to the second copy.
+	if output, diagnostics := must(movedCommand, "r-2", "unlink", old, "--quiet"); output != "" || diagnostics != "" {
+		t.Fatalf("unlink --quiet:\n%s%s", output, diagnostics)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".one")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("not unlinked: %v", err)
+	}
+	sources("")
+	for _, place := range []string{old, copied} {
+		if _, err := os.Stat(filepath.Join(place, "home", ".one")); err != nil {
+			t.Errorf("a copy was changed: %v", err)
+		}
+	}
+
+	for _, args := range [][]string{
+		{},
+		{"r-1"},
+		{"r-1", "link"},
+		{"", "link", copied},
+		{"../r-1", "link", copied},
+		{"r-1,", "link", copied},
+		{"r-1", "setup", copied},
+		{"r-1", "check", copied},
+		{"r-1", mirrorCommand, "sources"},
+	} {
+		if _, err := parseMoved(args); err == nil {
+			t.Errorf("%q accepted", args)
+		}
+	}
+}
+
+// TestStaleCopyInUse checks what is said of an old copy something still uses: a
+// link the clone has no file for now is named, also by status, and a copy
+// another home sharing the data directory is linked to is never called free to
+// delete.
+func TestStaleCopyInUse(t *testing.T) {
+	requireSymlinks(t)
+	repo, home := repository(t, "home/.one", "home/.two")
+	data := filepath.Join(home, ".local", "share", "homeskillet")
+	second := filepath.Join(home, "second")
+	if err := os.Mkdir(second, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(home string, args ...string) string {
+		t.Helper()
+		var stream, output, diagnostics bytes.Buffer
+		if args[0] == mirrorCommand {
+			if err := mirror.Send(context.Background(), &stream, repo); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := Run(context.Background(), append(args, "--home", home, "--data-dir", data), &stream, &output, &diagnostics); err != nil {
+			t.Fatalf("%q: %v\n%s%s", args, err, output.String(), diagnostics.String())
+		}
+		return diagnostics.String()
+	}
+	old, copied := filepath.Join(data, mirrorsDir, "r-1"), filepath.Join(data, mirrorsDir, "r-2")
+	run(home, mirrorCommand, "update", "r-1", `C:\before`)
+	run(home, "link", old)
+	run(second, "link", old)
+	if err := os.Remove(filepath.Join(repo, "home", ".two")); err != nil {
+		t.Fatal(err)
+	}
+	run(home, mirrorCommand, "update", "r-2", `C:\after`)
+
+	two := filepath.Join(home, ".two")
+	left := "homeskillet: these links lead to the old copy of C:\\before, and this repository has no file for them; remove any you do not need:\n" +
+		"  " + displayPath(two) + "\n"
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status", copied}, left},
+		{[]string{"link", copied, "--dry-run"}, left},
+		{[]string{"link", copied, ".one"}, ""},
+		{[]string{"status", copied, "--quiet"}, ""},
+		{[]string{"status", copied}, left},
+	} {
+		if got := run(home, append([]string{movedCommand, "r-1"}, test.args...)...); got != test.want {
+			t.Errorf("%q said %q, want %q", test.args, got, test.want)
+		}
+	}
+	if err := os.Remove(two); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(home, movedCommand, "r-1", "link", copied); strings.Contains(got, "delete") {
+		t.Fatalf("with the second home linked to it: %q", got)
+	}
+	if err := os.Remove(filepath.Join(second, ".two")); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(second, movedCommand, "r-1", "link", copied); !strings.Contains(got, "you can delete it: "+displayPath(old)+"\n") {
+		t.Fatalf("with no link left in either home: %q", got)
+	}
+}
+
 // TestReceiveMirror runs the hidden command a distribution receives a copy
 // through, as wsl runs it there: update writes the copy into the data
 // directory, compare reports how a stream differs from it and changes
@@ -339,6 +518,7 @@ func TestReceiveMirror(t *testing.T) {
 	for _, args := range [][]string{
 		{mirrorCommand, "update"},
 		{mirrorCommand, "erase", "x"},
+		{mirrorCommand, "sources", "x"},
 		{mirrorCommand, "update", "x", "--force"},
 		{mirrorCommand, "compare", "x", `C:\source`},
 		{mirrorCommand, "update", "x", "bad\x1b[2Ksource"},

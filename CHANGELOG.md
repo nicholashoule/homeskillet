@@ -19,6 +19,8 @@ mistake in the command line now exits with 2.
 
 - Move your clone, then run `homeskillet link` from its new place: its links now point there. They were reported as
   conflicts before. Without a repository named, the other commands now say that it is gone and how to link it (#38).
+- Move a Windows clone you linked into WSL, then run `homeskillet wsl link` from its new place: its links in WSL follow
+  too. homeskillet leaves its old copy of the clone in WSL, and says where it is, so you can delete it (#47).
 - `homeskillet check` points out, in a note that fails nothing, a setup step that names a file under `home/` the
   repository does not have, such as a misspelled script, and a step that is offered on every run (#35, #46).
 - `homeskillet update` on Windows ends by naming `homeskillet wsl install` where there is a WSL distribution, since

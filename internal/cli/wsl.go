@@ -23,6 +23,7 @@ import (
 
 	"github.com/nicholashoule/homeskillet/internal/config"
 	"github.com/nicholashoule/homeskillet/internal/install"
+	"github.com/nicholashoule/homeskillet/internal/link"
 	"github.com/nicholashoule/homeskillet/internal/mirror"
 	"github.com/nicholashoule/homeskillet/internal/safefile"
 	"github.com/nicholashoule/homeskillet/internal/trust"
@@ -40,8 +41,9 @@ const mirrorCommand = "__mirror"
 
 // mirrorModes are what mirrorCommand does with the copy: update the one in
 // the data directory, compare the stream with it and change nothing, or
-// write it to a temporary directory.
-var mirrorModes = []string{"update", "compare", "temporary"}
+// write it to a temporary directory. sources receives nothing, and lists the
+// Windows clones of the copies linked into the home (see listSources).
+var mirrorModes = []string{"update", "compare", "temporary", "sources"}
 
 // previewCommand is the hidden command wsl runs in a distribution for a dry
 // run when the copy there differs from the clone. The words after it are the
@@ -51,6 +53,16 @@ var mirrorModes = []string{"update", "compare", "temporary"}
 // itself has updated it (see invocation.from). It is not in commands, so help
 // and errors never offer it.
 const previewCommand = "__preview"
+
+// movedCommand is the hidden command wsl runs status, link, and unlink through
+// in a distribution when the Windows clone of a copy linked there is gone. The
+// copy is named after the clone's path, so a clone that moved has a new one,
+// and the links to the old are to be relinked, as those to a repository that
+// moved are. Only Windows can tell that a clone is gone, so the words after it
+// are the names of those copies, with commas between them, and then the
+// command line, which may be previewCommand's. It is not in commands, so help
+// and errors never offer it.
+const movedCommand = "__moved"
 
 // mirrorsDir is the data directory's directory of copies.
 const mirrorsDir = "mirrors"
@@ -229,6 +241,95 @@ func parsePreview(args []string) (invocation, error) {
 	return inv, nil
 }
 
+// parseMoved reads the arguments of movedCommand: the names of the copies whose
+// Windows clones are gone, and one of the commands that look at links.
+func parseMoved(args []string) (invocation, error) {
+	usage := fmt.Errorf("usage: homeskillet %s NAME[,NAME] [%s COPY] status|link|unlink REPOSITORY [OPTIONS]", movedCommand, previewCommand)
+	if len(args) < 2 {
+		return invocation{}, usage
+	}
+	names := strings.Split(args[0], ",")
+	if slices.ContainsFunc(names, func(name string) bool { return !mirror.ValidName(name) }) {
+		return invocation{}, usage
+	}
+	inv, err := parse(args[1:], io.Discard)
+	if err != nil {
+		return invocation{}, err
+	}
+	if !inv.repoGiven || !slices.Contains([]string{"status", "link", "unlink"}, inv.command) {
+		return invocation{}, usage
+	}
+	if inv.wsl == nil {
+		inv.wsl = new(wslOptions)
+	}
+	inv.wsl.stale = names
+	return inv, nil
+}
+
+// staleCopies returns the copies in data, the data directory, that movedCommand
+// named.
+func (inv invocation) staleCopies(data string) []string {
+	if inv.wsl == nil {
+		return nil
+	}
+	var copies []string
+	for _, name := range inv.wsl.stale {
+		copies = append(copies, filepath.Join(data, mirrorsDir, name))
+	}
+	return copies
+}
+
+// reportStale says, unless --quiet was given, what is left of copies, whose
+// Windows clones are gone and which had links in home: once no link leads to
+// one, in any home, where it is, since homeskillet deletes no copy; and before
+// that, which links in home still do that plans, the repository's, do not
+// cover. Nothing else would: they work, and the repository has no file for
+// them, as when it lost one before its clone moved. Files named on the command
+// line narrow the plans, so then nothing is said of those links.
+func reportStale(inv invocation, copies []string, plans []link.Plan, home, data string, diagnostics io.Writer) error {
+	if inv.quiet {
+		return nil
+	}
+	covered := map[string]bool{}
+	for _, plan := range plans {
+		covered[trust.PathKey(plan.Target)] = true
+	}
+	// Built whole, then written once, so the one write error is the only one.
+	var text strings.Builder
+	for _, copied := range copies {
+		targets, err := link.Targets(data, copied)
+		if err != nil {
+			return err
+		}
+		clone := "a Windows clone"
+		if record, ok := readCopyRecord(copied); ok {
+			clone = record.Source
+		}
+		//nolint:gosec // G703: parseMoved took the names only if mirror.ValidName passed, so each stays a name in the data directory
+		if _, err := os.Lstat(copied); err != nil {
+			continue
+		}
+		if len(targets) == 0 {
+			fmt.Fprintf(&text, "homeskillet: no link leads to the old copy of %s now; homeskillet leaves it, and you can delete it: %s\n",
+				clone, displayPath(copied))
+			continue
+		}
+		left := slices.DeleteFunc(targets[home], func(target string) bool { return covered[trust.PathKey(target)] })
+		if len(left) == 0 || len(inv.files) > 0 {
+			continue
+		}
+		fmt.Fprintf(&text, "homeskillet: these links lead to the old copy of %s, and this repository has no file for them; remove any you do not need:\n", clone)
+		for _, target := range left[:min(len(left), mirror.MaxChanges)] {
+			fmt.Fprintf(&text, "  %s\n", displayPath(target))
+		}
+		if more := len(left) - mirror.MaxChanges; more > 0 {
+			fmt.Fprintf(&text, "  and %d more\n", more)
+		}
+	}
+	_, err := io.WriteString(diagnostics, text.String())
+	return err
+}
+
 // from returns the directory the files of repo, the repository loaded for inv,
 // are read from, and the repository inv acts on: repo both times, or under
 // previewCommand the temporary copy and the copy it stands in for.
@@ -359,9 +460,9 @@ func missingFromPath(line string) (string, bool) {
 }
 
 // parseMirror reads the arguments of mirrorCommand: a mode (see
-// mirrorModes), the copy's name, for update the Windows clone it is a copy
-// of, kept in inv.repo, and --home, --data-dir, and --allow-root, as wsl
-// passes them on.
+// mirrorModes), except for sources the copy's name, for update the Windows
+// clone it is a copy of, kept in inv.repo, and --home, --data-dir, and
+// --allow-root, as wsl passes them on.
 func parseMirror(args []string) (invocation, error) {
 	inv := invocation{command: mirrorCommand}
 	flags := newFlags(&inv)
@@ -378,9 +479,13 @@ func parseMirror(args []string) (invocation, error) {
 	if other != nil {
 		return invocation{}, other
 	}
-	if len(operands) < 2 || len(operands) > 3 || !slices.Contains(mirrorModes, operands[0]) || !mirror.ValidName(operands[1]) ||
+	if len(operands) == 1 && operands[0] == "sources" {
+		inv.sub = operands[0]
+		return inv, nil
+	}
+	if len(operands) < 2 || len(operands) > 3 || !slices.Contains(mirrorModes, operands[0]) || operands[0] == "sources" || !mirror.ValidName(operands[1]) ||
 		len(operands) == 3 && (operands[0] != "update" || !config.Printable(operands[2])) {
-		return invocation{}, fmt.Errorf("usage: homeskillet %s %s NAME [SOURCE]", mirrorCommand, strings.Join(mirrorModes, "|"))
+		return invocation{}, fmt.Errorf("usage: homeskillet %s %s [NAME [SOURCE]]", mirrorCommand, strings.Join(mirrorModes, "|"))
 	}
 	inv.sub, inv.operand = operands[0], operands[1]
 	if len(operands) == 3 {
@@ -392,7 +497,8 @@ func parseMirror(args []string) (invocation, error) {
 // copyRecord is what mirrorCommand records beside a copy it updates, as
 // NAME.json in the data directory's mirrors: the Windows clone it is a copy
 // of, and when, so that the Linux build can say what it is acting on (see
-// describeCopy).
+// describeCopy), and the Windows build whether the clone is gone (see
+// movedCommand).
 type copyRecord struct {
 	Source  string    `json:"source"`
 	Updated time.Time `json:"updated"`
@@ -401,12 +507,56 @@ type copyRecord struct {
 // maxRecord bounds what is read of a record wsl keeps in the data directory.
 const maxRecord = 64 << 10
 
+// readCopyRecord returns the record of copied, a copy in the data directory's
+// mirrors, and whether it has one that can be shown.
+func readCopyRecord(copied string) (copyRecord, bool) {
+	var record copyRecord
+	raw, err := safefile.Read(copied+".json", maxRecord)
+	if err != nil || json.Unmarshal(raw, &record) != nil {
+		return copyRecord{}, false
+	}
+	return record, record.Source != "" && config.Printable(record.Source) && !record.Updated.IsZero()
+}
+
+// listSources writes, for mirrorCommand's sources, a line for each copy that
+// the record says has links in the home: its name and the Windows clone it is
+// a copy of. A copy without a record of its clone is left out. It changes
+// nothing.
+func listSources(inv invocation, output io.Writer) error {
+	home, err := distributionHome(inv)
+	if err != nil {
+		return err
+	}
+	data, err := dataDir(inv, home)
+	if err != nil {
+		return err
+	}
+	linked, err := link.Repositories(data, home)
+	if err != nil {
+		return err
+	}
+	var sources strings.Builder
+	for _, repo := range linked {
+		if filepath.Dir(repo) != filepath.Join(data, mirrorsDir) || !mirror.ValidName(filepath.Base(repo)) {
+			continue
+		}
+		if record, ok := readCopyRecord(repo); ok {
+			fmt.Fprintf(&sources, "%s %s\n", filepath.Base(repo), record.Source)
+		}
+	}
+	_, err = io.WriteString(output, sources.String())
+	return err
+}
+
 // runMirror receives a copy of a repository on input, for mirrorCommand, and
 // writes where it is, or for compare how it differs from the copy there is, on
 // one line and then one for each change named (see mirror.Compare).
 // Copies live in the data directory's mirrors, private like the rest of it,
 // or for temporary in a new directory of their own.
 func runMirror(inv invocation, input io.Reader, output io.Writer) error {
+	if inv.sub == "sources" {
+		return listSources(inv, output)
+	}
 	if input == nil {
 		return errors.New("no copy to receive on standard input")
 	}
@@ -481,9 +631,7 @@ func describeCopy(inv invocation, home, repo string) string {
 		return ""
 	}
 	text := "a Windows clone, kept by homeskillet wsl"
-	var record copyRecord
-	raw, err := safefile.Read(repo+".json", maxRecord)
-	if err == nil && json.Unmarshal(raw, &record) == nil && config.Printable(record.Source) && !record.Updated.IsZero() {
+	if record, ok := readCopyRecord(repo); ok {
 		text = record.Source + ", updated " + record.Updated.Local().Format("2006-01-02 15:04")
 	}
 	return text + "; homeskillet wsl link updates it from Windows"

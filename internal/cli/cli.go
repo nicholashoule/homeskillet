@@ -142,12 +142,14 @@ type invocation struct {
 // default WSL's own), the Linux build to install (--from), and the
 // arguments passed on to homeskillet in the distribution after the
 // repository. previewOf is previewCommand's, in the distribution: the copy
-// the repository stands in for.
+// the repository stands in for. stale is movedCommand's, there too: the names
+// of the copies whose Windows clones are gone.
 type wslOptions struct {
 	distribution string
 	from         string
 	forward      []string
 	previewOf    string
+	stale        []string
 }
 
 // Run executes one homeskillet command. args excludes the program name. input
@@ -735,6 +737,9 @@ func parseHidden(args []string) (invocation, bool, error) {
 	case previewCommand:
 		inv, err := parsePreview(args[1:])
 		return inv, true, err
+	case movedCommand:
+		inv, err := parseMoved(args[1:])
+		return inv, true, err
 	case windowsBuildCommand:
 		inv, err := parseWindowsBuild(args[1:])
 		return inv, true, err
@@ -1004,7 +1009,8 @@ func runLinks(inv invocation, files []config.Entry, of reading, home, data strin
 	if names != nil {
 		selected = names.matches
 	}
-	plans, err := link.PrepareFrom(files, of.from, repo, home, data, unlinking, selected)
+	stale := inv.staleCopies(data)
+	plans, err := link.PrepareFrom(files, of.from, repo, home, data, unlinking, selected, stale)
 	if err != nil {
 		return err
 	}
@@ -1057,7 +1063,10 @@ func runLinks(inv invocation, files []config.Entry, of reading, home, data strin
 		}
 	}
 	if inv.command == "status" || blocked || inv.dryRun {
-		return report(inv, plans, blocked, output, v)
+		if err := report(inv, plans, blocked, output, v); err != nil {
+			return err
+		}
+		return reportStale(inv, stale, plans, home, data, diagnostics)
 	}
 	// Scripts get a line per change as it happens; the view reports once
 	// everything is done.
@@ -1088,7 +1097,7 @@ func runLinks(inv invocation, files []config.Entry, of reading, home, data strin
 	// since left the repository (see link.Save). It is written even after a
 	// failure, from the targets as they now are, so links made before the
 	// failure are not forgotten.
-	saveErr := record(repo, home, data, plans, names != nil)
+	saveErr := record(repo, home, data, plans, names != nil, stale)
 	if err != nil {
 		return errors.Join(err, saveErr)
 	}
@@ -1098,6 +1107,9 @@ func runLinks(inv invocation, files []config.Entry, of reading, home, data strin
 		reportErr = v.links(output, inv.command, plans, true, inv.force, moved)
 	case !inv.quiet:
 		reportErr = reportUnchanged(inv.command, plans, diagnostics)
+	}
+	if reportErr == nil && saveErr == nil {
+		reportErr = reportStale(inv, stale, plans, home, data, diagnostics)
 	}
 	return errors.Join(reportErr, saveErr)
 }
@@ -1189,13 +1201,14 @@ func blockedBy(plans []link.Plan, force, tried bool) error {
 }
 
 // record saves the links plans cover as they now exist (see link.Refresh and
-// link.Save). scoped says the plans cover only the files a command named.
-func record(repo, home, data string, plans []link.Plan, scoped bool) error {
+// link.Save). scoped says the plans cover only the files a command named, and
+// stale is link.PrepareFrom's.
+func record(repo, home, data string, plans []link.Plan, scoped bool, stale []string) error {
 	refreshed, err := link.Refresh(plans)
 	if err != nil {
 		return err
 	}
-	return link.Save(repo, home, data, refreshed, scoped)
+	return link.Save(repo, home, data, refreshed, scoped, stale)
 }
 
 // matcher selects entries by the names given after the repository. A name is

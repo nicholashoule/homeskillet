@@ -159,8 +159,9 @@ func Refresh(plans []Plan) ([]Plan, error) {
 // Relink or link --force, nor is one of a repository that is gone once it is
 // no longer as that made it, as after Relink and unlink: nothing would ever
 // look at it again but Repositories, which would name a repository with no
-// links. When nothing is left, the record file is removed.
-func Save(repo, home, data string, plans []Plan, scoped bool) error {
+// links. stale is PrepareFrom's. When nothing is left, the record file is
+// removed.
+func Save(repo, home, data string, plans []Plan, scoped bool, stale []string) error {
 	path := RecordPath(data)
 	if err := trust.CheckCreatable(data); err != nil {
 		return err
@@ -200,7 +201,7 @@ func Save(repo, home, data string, plans []Plan, scoped bool) error {
 			})
 		}
 	}
-	for other := range movedLinks(repos, repo) {
+	for other := range movedLinks(repos, repo, stale) {
 		forget(repos, other, func(link recorded) bool {
 			state, err := targetState(link.Source, filepath.Join(home, link.Target))
 			return err == nil && state != Linked
@@ -241,17 +242,40 @@ func forget(repos map[string][]recorded, repo string, drop func(recorded) bool) 
 // rules as for linking, since a repository named here may be acted on without
 // the user naming it.
 func Repositories(data, home string) ([]string, error) {
-	if err := trust.CheckLocation(data); err != nil {
-		return nil, err
-	}
-	if err := trust.CheckCreatable(data); err != nil {
-		return nil, err
-	}
-	rec, err := loadRecord(data)
+	rec, err := checkedRecord(data)
 	if err != nil {
 		return nil, err
 	}
 	return slices.Sorted(maps.Keys(rec.Homes[home])), nil
+}
+
+// Targets returns where the record in data says the links repo made are, by
+// home: every home's, since several can share one data directory. The data
+// directory must pass the same rules as for Repositories.
+func Targets(data, repo string) (map[string][]string, error) {
+	rec, err := checkedRecord(data)
+	if err != nil {
+		return nil, err
+	}
+	targets := map[string][]string{}
+	for home, repos := range rec.Homes {
+		for _, link := range repos[repo] {
+			targets[home] = append(targets[home], filepath.Join(home, link.Target))
+		}
+	}
+	return targets, nil
+}
+
+// checkedRecord is loadRecord once data has passed the location and ownership
+// rules.
+func checkedRecord(data string) (record, error) {
+	if err := trust.CheckLocation(data); err != nil {
+		return record{}, err
+	}
+	if err := trust.CheckCreatable(data); err != nil {
+		return record{}, err
+	}
+	return loadRecord(data)
 }
 
 // moved holds what the record says of the repositories that are gone, by the
@@ -259,12 +283,16 @@ func Repositories(data, home string) ([]string, error) {
 type moved map[string][]recorded
 
 // movedLinks returns the links in repos, one home's part of the record, of
-// every repository other than repo that is no longer there. One that cannot be
-// looked at, as on a drive that does not answer, counts as there.
-func movedLinks(repos map[string][]recorded, repo string) moved {
+// every repository other than repo that is no longer there, or is among stale
+// (see PrepareFrom). One that cannot be looked at, as on a drive that does not
+// answer, counts as there.
+func movedLinks(repos map[string][]recorded, repo string, stale []string) moved {
 	gone := moved{}
 	for other, links := range repos {
-		if _, err := os.Lstat(other); other != repo && errors.Is(err, fs.ErrNotExist) {
+		if other == repo {
+			continue
+		}
+		if _, err := os.Lstat(other); errors.Is(err, fs.ErrNotExist) || slices.Contains(stale, other) {
 			gone[other] = links
 		}
 	}
