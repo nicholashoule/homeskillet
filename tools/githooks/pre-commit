@@ -21,7 +21,7 @@ failed=
 make check || failed="$failed make-check"
 go run github.com/nicholashoule/repogov/cmd/repogov@v0.9.0 -agent copilot all ||
 	failed="$failed repogov"
-go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.2.0 -root . -exts .go,.md,.yml,.yaml,.json ||
+go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.4.0 -root . -exts .go,.md,.yml,.yaml,.json ||
 	failed="$failed demojify"
 
 if [ -n "$failed" ]; then

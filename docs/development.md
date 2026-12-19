@@ -111,7 +111,7 @@ commit then runs `make check`, repogov, and demojify, the checks CI runs, and st
 
 ```sh
 go run github.com/nicholashoule/repogov/cmd/repogov@v0.9.0 -agent copilot all
-go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.2.0 -root . -exts .go,.md,.yml,.yaml,.json
+go run github.com/nicholashoule/demojify-sanitize/cmd/demojify@v1.4.0 -root . -exts .go,.md,.yml,.yaml,.json
 ```
 
 Actions are pinned by commit SHA. [Dependabot](../.github/dependabot.yml) proposes updates to them weekly, and to Go
