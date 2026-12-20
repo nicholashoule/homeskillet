@@ -895,7 +895,8 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 		return repo, manifest, false, err
 	}
 	var recorded []string
-	if data, dataErr := dataDir(inv, home); dataErr == nil {
+	data, dataErr := dataDir(inv, home)
+	if dataErr == nil {
 		recorded, _ = link.Repositories(data, home)
 	}
 	// One that is gone is no choice, as when a repository that moved left a
@@ -906,16 +907,11 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 	// and each repository ready to paste. Naming it searches PATH, so it is
 	// done only for advice that is printed.
 	if inv.repoGiven {
-		self := selfName()
 		if len(there) == 0 {
-			return "", config.Manifest{}, false, fmt.Errorf("%w\n  that is the home directory; name a repository instead: %s %s /path/to/dotfiles", err, self, inv.command)
+			return "", config.Manifest{}, false, fmt.Errorf("%w\n  that is the home directory; name a repository instead: %s %s /path/to/dotfiles", err, selfName(), inv.command)
 		}
-		var choices strings.Builder
-		choices.WriteString("\n  that is the home directory; name the repository linked into it instead:")
-		for _, recordedRepo := range there {
-			fmt.Fprintf(&choices, "\n    %s %s %s", self, inv.command, shellWord(recordedRepo))
-		}
-		return "", config.Manifest{}, false, fmt.Errorf("%w%s", err, choices.String())
+		return "", config.Manifest{}, false, fmt.Errorf("%w\n  that is the home directory; name the repository linked into it instead:%s",
+			err, commandsNaming(inv, data, there))
 	}
 	switch {
 	case len(recorded) == 0:
@@ -933,13 +929,30 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 		}
 		return repo, manifest, true, nil
 	}
-	var choices strings.Builder
-	fmt.Fprintf(&choices, "\n  several repositories are linked into %s; name one:", home)
+	return "", config.Manifest{}, false, fmt.Errorf("%w\n  several repositories are linked into %s; name one:%s", err, home, commandsNaming(inv, data, there))
+}
+
+// commandsNaming returns, each on a line of its own and ready to paste, the
+// commands that run inv's command on one of repos, repositories that the
+// record in data, the data directory, says are linked into the home.
+//
+// A copy homeskillet wsl keeps of a Windows clone is only as new as the last
+// wsl command that updated it, so for a command wsl has, its line names the
+// clone instead. The line must work where the person is, in a WSL shell or on
+// Windows, and the Linux build cannot tell which when the Windows build runs
+// it, so it names the clone as Windows does, which both take (see
+// windowsNamed), and homeskillet as both have it installed.
+func commandsNaming(inv invocation, data string, repos []string) string {
 	self := selfName()
-	for _, recordedRepo := range there {
-		fmt.Fprintf(&choices, "\n    %s %s %s", self, inv.command, shellWord(recordedRepo))
+	var lines strings.Builder
+	for _, repo := range repos {
+		program, command, name := self, inv.command, repo
+		if clone, ok := cloneOf(data, repo); ok && windowsNamed(clone) && slices.Contains(wslCommands, inv.command) {
+			program, command, name = install.Binary, "wsl "+inv.command, clone
+		}
+		fmt.Fprintf(&lines, "\n    %s %s %s", program, command, shellWord(name))
 	}
-	return "", config.Manifest{}, false, fmt.Errorf("%w%s", err, choices.String())
+	return lines.String()
 }
 
 // allGone returns the error for recorded, the repositories linked into home,

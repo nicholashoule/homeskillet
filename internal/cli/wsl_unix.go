@@ -96,7 +96,8 @@ func handOff(ctx context.Context, inv invocation, distribution string, input io.
 // build, on distribution unless --distribution names another. A repository
 // or --from given here is a path here, so it goes in full: as Windows names
 // it, by windows (see windowsPath), or for a repository in the
-// distribution's own file system, as it is, a clone there.
+// distribution's own file system, as it is, a clone there. A repository given
+// as Windows names it already (see windowsNamed) goes as it is too.
 func handOffArgs(inv invocation, distribution string, windows func(string) (string, error)) ([]string, error) {
 	args := []string{"wsl", inv.sub, "--distribution=" + cmp.Or(inv.wsl.distribution, distribution)}
 	if inv.wsl.from != "" {
@@ -116,7 +117,10 @@ func handOffArgs(inv invocation, distribution string, windows func(string) (stri
 	if inv.requireAttestation {
 		args = append(args, "--require-attestation")
 	}
-	if inv.repoGiven {
+	switch {
+	case windowsNamed(inv.repo):
+		args = append(args, inv.repo)
+	case inv.repoGiven:
 		repo, err := fullPath(inv.repo)
 		if err != nil {
 			return nil, fmt.Errorf("repository: %w", err)

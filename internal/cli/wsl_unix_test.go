@@ -40,6 +40,12 @@ func TestHandOffArgs(t *testing.T) {
 		{args: []string{"wsl", "link", "--distribution", "Debian", "--dry-run"}, want: []string{"wsl", "link", "--distribution=Debian", "--dry-run"}},
 		{args: []string{"wsl", "link", "/mnt/c/Users/you/dotfiles", ".bashrc"},
 			want: []string{"wsl", "link", "--distribution=Ubuntu", `C:\Users\you\dotfiles`, ".bashrc"}},
+		// As Windows writes it, as the Linux build's own advice does.
+		{args: []string{"wsl", "link", `C:\Users\you\dotfiles`, ".bashrc"},
+			want: []string{"wsl", "link", "--distribution=Ubuntu", `C:\Users\you\dotfiles`, ".bashrc"}},
+		{args: []string{"wsl", "setup", "d:/dotfiles", "fonts"}, want: []string{"wsl", "setup", "--distribution=Ubuntu", "d:/dotfiles", "fonts"}},
+		{args: []string{"wsl", "link", `\\server\share\dotfiles`}, want: []string{"wsl", "link", "--distribution=Ubuntu", `\\server\share\dotfiles`}},
+		{args: []string{"wsl", "setup", "c:fonts"}, want: []string{"wsl", "setup", "--distribution=Ubuntu", "c:fonts"}},
 		{args: []string{"wsl", "status", "~/dotfiles-wsl"}, want: []string{"wsl", "status", "--distribution=Ubuntu", filepath.Join(home, "dotfiles-wsl")}},
 		{args: []string{"wsl", "link", "."}, want: []string{"wsl", "link", "--distribution=Ubuntu", cwd}},
 		{args: []string{"wsl", "setup", "--data-dir", "/tmp/data", "fonts"}, want: []string{"wsl", "setup", "--distribution=Ubuntu", "--data-dir=/tmp/data", "fonts"}},

@@ -474,9 +474,9 @@ recorded (see install above), with the same arguments and `--distribution` set t
 the Windows build, C:\...\homeskillet.exe` on standard error, unless `--quiet`. It runs only that program, never a
 `homeskillet.exe` found on `PATH`, where WSL puts Windows's directories in an order you do not see. A repository or
 `--from` given as a path on a Windows drive, such as `/mnt/c/...` or `.` there, goes as Windows names it, by WSL's
-`wslpath`; a repository elsewhere is a clone in the distribution. With no Windows build recorded, or WSL's interop with
-Windows turned off in `/etc/wsl.conf`, it fails and says to run `homeskillet wsl` from Windows; it never falls back to
-something else. On Linux elsewhere and on macOS, `wsl` is refused.
+`wslpath`. A repository in quotes as Windows names it, `'C:\...'`, goes as it is; any other is a clone in the
+distribution. With no Windows build recorded, or WSL's interop with Windows turned off in `/etc/wsl.conf`, it fails and
+says to run `homeskillet wsl` from Windows, and never falls back. On Linux elsewhere and on macOS, `wsl` is refused.
 
 Run without `wsl`, `homeskillet` is the Linux build, acting on the distribution as on any Linux. It acts on the copy as
 on any repository, but never updates it: `homeskillet link` in WSL, with the copy as the repository it linked before,

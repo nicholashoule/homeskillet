@@ -227,7 +227,7 @@ func (inv invocation) wslOperands(operands []string) (invocation, error) {
 	// After setup, other words name steps, so there too the repository must
 	// plainly be a path.
 	if len(operands) > 0 && operands[0] != "--" && operands[0] != "" &&
-		(inv.sub != "setup" || isPath(operands[0]) || linuxPath(operands[0])) {
+		(inv.sub != "setup" || isPath(operands[0]) || linuxPath(operands[0]) || windowsNamed(operands[0])) {
 		inv.repo, operands = operands[0], operands[1:]
 		inv.repoGiven = true
 	}
@@ -370,6 +370,16 @@ func sameStatus(exit *exec.ExitError) error {
 // distribution, starting with / or ~, rather than a Windows clone to copy.
 func linuxPath(p string) bool {
 	return strings.HasPrefix(p, "/") || p == "~" || strings.HasPrefix(p, "~/")
+}
+
+// windowsNamed reports whether p is a path in full as Windows writes one, from
+// a drive, as in C:\Users\you\dotfiles, or from a network share. In a WSL shell
+// that names a Windows clone as /mnt/c/... does (see handOffArgs).
+func windowsNamed(p string) bool {
+	if strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return len(p) > 2 && 'a' <= p[0]|0x20 && p[0]|0x20 <= 'z' && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
 }
 
 // inDistribution returns p, a path in the distribution, as homeskillet there
@@ -546,6 +556,16 @@ func readCopyRecord(copied string) (copyRecord, bool) {
 	return record, record.Source != "" && config.Printable(record.Source) && !record.Updated.IsZero()
 }
 
+// cloneOf returns the Windows clone that repo is a copy of, and whether repo is
+// a copy in data, the data directory, with a record of its clone.
+func cloneOf(data, repo string) (string, bool) {
+	if filepath.Dir(repo) != filepath.Join(data, mirrorsDir) || !mirror.ValidName(filepath.Base(repo)) {
+		return "", false
+	}
+	record, ok := readCopyRecord(repo)
+	return record.Source, ok
+}
+
 // listSources writes, for mirrorCommand's sources, a line for each copy that
 // the record says has links in the home: its name and the Windows clone it is
 // a copy of. A copy without a record of its clone is left out. It changes
@@ -565,11 +585,8 @@ func listSources(inv invocation, output io.Writer) error {
 	}
 	var sources strings.Builder
 	for _, repo := range linked {
-		if filepath.Dir(repo) != filepath.Join(data, mirrorsDir) || !mirror.ValidName(filepath.Base(repo)) {
-			continue
-		}
-		if record, ok := readCopyRecord(repo); ok {
-			fmt.Fprintf(&sources, "%s %s\n", filepath.Base(repo), record.Source)
+		if clone, ok := cloneOf(data, repo); ok {
+			fmt.Fprintf(&sources, "%s %s\n", filepath.Base(repo), clone)
 		}
 	}
 	_, err = io.WriteString(output, sources.String())
