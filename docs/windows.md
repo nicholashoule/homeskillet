@@ -37,7 +37,7 @@ this page covers what else differs on Windows, and the rest of the documentation
    no repository yet, it shows how to start one, or to link the one you have.
 
 Write `curl.exe`, not `curl`, which Windows PowerShell takes for `Invoke-WebRequest`, and for a particular release,
-`download/v0.4.0` for `latest/download`. Windows 11 and Windows 10 since version 1803 include `curl.exe`; on a Windows
+`download/vX.Y.Z` for `latest/download`. Windows 11 and Windows 10 since version 1803 include `curl.exe`; on a Windows
 without it, the lines download with PowerShell's own `Invoke-WebRequest` instead, with TLS 1.2 turned on, which Windows
 PowerShell may otherwise not offer. The check and the run are one statement, so a build that fails the check, or did
 not download, is never run. If something stops you, [Before You Start](#before-you-start) and [Preparing
