@@ -9,7 +9,7 @@ system; [development.md](development.md) covers the rest of development.
 Each version tag publishes the static binaries `make cross` builds, for Linux, macOS, and Windows, on the repository's
 Releases page: one `homeskillet-<os>-<arch>` per platform, `.exe` for Windows, with a `SHA256SUMS` file to check them
 against. The commands for each system download the latest release and run it only if `SHA256SUMS` lists its SHA-256.
-For a particular release, write `download/v0.4.0` in place of `latest/download`.
+For a particular release, write `download/vX.Y.Z` in place of `latest/download`.
 
 ### Linux
 
@@ -58,8 +58,8 @@ homeskillet update                    # install the newest release if needed, an
 homeskillet update --dry-run          # download and check it, but change nothing
 homeskillet list-remote               # the published releases, and which are installed
 homeskillet list                      # the installed versions, and which one runs
-homeskillet install 0.3.1             # install that release, without changing which one runs
-homeskillet use 0.3.1                 # run that version, pinned; use latest follows the newest again
+homeskillet install VERSION           # install that release, without changing which one runs
+homeskillet use VERSION               # run that version, pinned; use latest follows the newest again
 ```
 
 `update` without a version always leaves the newest release running: it installs it when it is missing, and when you
@@ -83,7 +83,7 @@ homeskillet in a WSL distribution is an installation of its own, so where there 
 `homeskillet wsl install`, which puts the same version there.
 
 At a terminal, `status`, `link`, `unlink`, and `setup` end with one line when a newer release is available, such as
-`Note: v0.3.1 is available; homeskillet update installs it`. It is meant to stay out of the way:
+`Note: vX.Y.Z is available; homeskillet update installs it`. It is meant to stay out of the way:
 
 - GitHub is asked at most once a day, and the line is shown at most once a day, recorded in `update.json` in the [data
   directory](#data-directory). A failed check counts, so an offline machine asks again tomorrow.
@@ -262,7 +262,7 @@ On a machine without homeskillet, Go builds and installs a release in one comman
 and Windows alike:
 
 ```sh
-go run github.com/nicholashoule/homeskillet@latest install     # or @v0.3.1 for that release
+go run github.com/nicholashoule/homeskillet@latest install     # or @vX.Y.Z for that release
 ```
 
 Go fetches the tag's source through its module proxy and, with Go's default settings, checks it against the public
