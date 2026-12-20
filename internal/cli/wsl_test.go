@@ -47,6 +47,11 @@ func TestParseWSL(t *testing.T) {
 		{args: []string{"wsl", "setup", ".", "--data-dir", "/tmp/data", "--dry-run"}, sub: "setup", repo: ".", forward: []string{"--data-dir=/tmp/data", "--dry-run"}},
 		{args: []string{"wsl", "link", "--from", "x"}, err: "--from applies only to wsl install"},
 		{args: []string{"wsl", "link", "--prefix", "x"}, err: "--prefix applies only to wsl install"},
+		{args: []string{"wsl", "install", "--require-attestation", "--quiet"}, sub: "install", repo: ".", forward: []string{"--quiet"}},
+		{args: []string{"wsl", "link", "--require-attestation"}, err: "--require-attestation applies only to wsl install"},
+		{args: []string{"wsl", "link", "--dry-run=yes"}, err: "--dry-run takes true or false, not \"yes\""},
+		{args: []string{"wsl", "install", "--from", "x", "--require-attestation"}, err: "not a build --from names"},
+		{args: []string{"wsl", "install", "--require-attestation", "--from", "x"}, err: "not a build --from names"},
 		{args: []string{"wsl", "link", "--repo", "x"}, err: "name the repository after the command"},
 		{args: []string{"wsl", "link", "--home"}, err: "needs a value"},
 		{args: []string{"wsl", "link", "--home="}, err: "--home is empty"},
@@ -68,6 +73,13 @@ func TestParseWSL(t *testing.T) {
 	inv, err := parse([]string{"wsl", "install", "--from", "bin/x", "--distribution", "Ubuntu", "--dry-run", "--allow-root"}, new(bytes.Buffer))
 	if err != nil || inv.wsl.from != "bin/x" || inv.wsl.distribution != "Ubuntu" || !inv.dryRun || !inv.root {
 		t.Fatalf("wsl's own options: %+v, %v", inv, err)
+	}
+	// Each way of writing true or false that other commands take.
+	for value, want := range map[string]bool{"1": true, "t": true, "TRUE": true, "true": true, "0": false, "false": false} {
+		inv, err := parse([]string{"wsl", "install", "--require-attestation=" + value, "--dry-run=" + value}, new(bytes.Buffer))
+		if err != nil || inv.requireAttestation != want || inv.dryRun != want {
+			t.Errorf("=%s: required %v, dry run %v, %v", value, inv.requireAttestation, inv.dryRun, err)
+		}
 	}
 	if inv, err = parse([]string{"wsl", "setup", ".", "--data-dir", "/tmp/data"}, new(bytes.Buffer)); err != nil || inv.data != "/tmp/data" {
 		t.Fatalf("setup's data directory, for the copy and the record: %q, %v", inv.data, err)
@@ -103,6 +115,23 @@ func TestWSLHelpers(t *testing.T) {
 	for v, want := range map[string]bool{"v0.2.0": true, "v0.2.0-rc.1": false, "v0.1.2-0.20261026184039-6b31e005a8b2+dirty": false, "devel": false} {
 		if release(v) != want {
 			t.Errorf("release(%q) = %v", v, !want)
+		}
+	}
+}
+
+// TestUnchangedProgram checks which of self install's lines say that the version
+// was there already, and where.
+func TestUnchangedProgram(t *testing.T) {
+	const program = "/home/you/.local/share/homeskillet/versions/v0.7.0/homeskillet"
+	for output, want := range map[string]string{
+		"unchanged\tv0.7.0\t" + program + "\ncurrent\tlatest\n": program,
+		"unchanged\tv0.7.0\t" + program + "\r\n":                program,
+		"installed\tv0.7.0\t" + program + "\nlatest\tv0.7.0\n":  "",
+		"unchanged\tv0.7.0\talready installed\n":                "",
+		"":                                                      "",
+	} {
+		if got := unchangedProgram(output); got != want {
+			t.Errorf("%q: %q, want %q", output, got, want)
 		}
 	}
 }

@@ -47,11 +47,15 @@ func (f fakeDownloader) redirect(context.Context, string) (string, error) {
 }
 
 // useDownloader makes self update and self releases use from for the test.
+//
+// There is no gh to check an attestation with until useGH gives one, so that
+// no test depends on whether this machine has it.
 func useDownloader(t *testing.T, from downloader) {
 	t.Helper()
 	saved := newDownloader
 	newDownloader = func() (downloader, error) { return from, nil }
 	t.Cleanup(func() { newDownloader = saved })
+	useGH(t, nil)
 }
 
 func TestChecksumAndDigest(t *testing.T) {
@@ -143,6 +147,10 @@ func TestSelfArguments(t *testing.T) {
 		{args: []string{"self"}, err: "'self' needs a command: install, update, releases, use, list, or remove; see 'homeskillet help self'"},
 		{args: []string{"self", "update", "a", "b"}, err: "unexpected arguments"},
 		{args: []string{"update", "--force"}, err: "--force applies only to link"},
+		{args: []string{"update", "--require-attestation"}, sub: "update"},
+		{args: []string{"install", "0.7.0", "--require-attestation"}, sub: "install", operand: "v0.7.0"},
+		{args: []string{"install", "--require-attestation"}, err: "--require-attestation applies only to update, install VERSION, and wsl install"},
+		{args: []string{"list", "--require-attestation"}, err: "--require-attestation applies only to update, install VERSION, and wsl install"},
 	} {
 		inv, err := parse(test.args, new(bytes.Buffer))
 		if test.err != "" {
@@ -592,15 +600,18 @@ func TestUpdateForAPerson(t *testing.T) {
 	var output bytes.Buffer
 	inv := invocation{command: "self", sub: "update", dryRun: true}
 	if err := update(context.Background(), inv, layout, home, &output, io.Discard, true); err != nil ||
-		output.String() != "Dry run: downloaded v9.9.9 and checked it against its SHA256SUMS; nothing was installed.\n" {
+		output.String() != "Dry run: downloaded v9.9.9 and checked it against its SHA256SUMS; nothing was installed.\n"+
+			"Note: the attestation of v9.9.9, which says who built it, was not checked: the GitHub CLI, gh, is not installed; without --dry-run, it would be installed all the same\n" {
 		t.Errorf("dry run: %q, %v", output.String(), err)
 	}
 	// The stub installs nothing, so what runs is unchanged, and it says so;
-	// "Installed" comes first, and no script line is shown.
+	// "Installed" comes first, after what was not checked, and no script line is
+	// shown.
 	output.Reset()
 	inv.dryRun = false
 	if err := update(context.Background(), inv, layout, home, &output, io.Discard, true); err != nil ||
-		!strings.HasPrefix(output.String(), "Installed v9.9.9 from GitHub, checked against its SHA256SUMS.\n") || strings.Contains(output.String(), "\t") ||
+		!strings.HasPrefix(output.String(), "Note: the attestation of v9.9.9, which says who built it, was not checked: ") ||
+		!strings.Contains(output.String(), "\nInstalled v9.9.9 from GitHub, checked against its SHA256SUMS.\n") || strings.Contains(output.String(), "\t") ||
 		!strings.HasSuffix(output.String(), "\nNote: "+alsoInWSL) {
 		t.Errorf("update: %q, %v", output.String(), err)
 	}

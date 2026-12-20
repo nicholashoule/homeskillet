@@ -78,6 +78,9 @@ var (
 		// Only wsl reaches into a WSL distribution.
 		"distribution": {"wsl"},
 		"from":         {"wsl"},
+		// Of self's commands, only update and install VERSION download (see
+		// checkValues), as wsl install does.
+		"require-attestation": {"self", "wsl"},
 		// setup must show every step exactly before it is approved, so it
 		// cannot be quiet.
 		"quiet": {"status", "link", "unlink", "self", "init", "check"},
@@ -136,6 +139,9 @@ type invocation struct {
 	// others may change in the profile (see trust.AllowOpenProfile).
 	openProfile bool
 	yes         bool
+	// requireAttestation is --require-attestation: install no download whose
+	// attestation could not be checked (see attested).
+	requireAttestation bool
 }
 
 // wslOptions are the wsl command's own: the distribution (--distribution,
@@ -514,11 +520,15 @@ func parse(args []string, output io.Writer) (invocation, error) {
 	return inv, checkValues(inv)
 }
 
-// checkValues returns why an option's value is one it cannot take, or nil.
-// The commands read these values themselves, but only once they have looked
-// at the repository and the home, and a mistake in the command line should be
-// reported as one whatever is there.
+// checkValues returns why an option's value is one it cannot take, or why the
+// one of self's commands that was named takes no such option, or nil. The
+// commands read these values themselves, but only once they have looked at the
+// repository and the home, and a mistake in the command line should be reported
+// as one whatever is there.
 func checkValues(inv invocation) error {
+	if inv.requireAttestation && inv.sub != "update" && (inv.sub != "install" || inv.operand == "") {
+		return errors.New("--require-attestation applies only to update, install VERSION, and wsl install, which download a release")
+	}
 	if inv.platform != "" {
 		if _, err := config.ParsePlatform(inv.platform); err != nil {
 			return fmt.Errorf("--platform: %w", err)
@@ -802,6 +812,8 @@ func newFlags(inv *invocation) *flag.FlagSet {
 	flags.BoolVar(&inv.yes, "yes", false, "Approve without asking: setup's pending steps, prepare's installs, init's starter files, or backups purge's deletions")
 	flags.StringVar(&inv.olderThan, "older-than", "", "Only backups moved more than `AGE` ago, in days or hours, such as 30d or 12h")
 	flags.StringVar(&inv.prefix, "prefix", "", "Install into `DIR`/bin (default: .local in the home directory)")
+	flags.BoolVar(&inv.requireAttestation, "require-attestation", false, "Take no release unless the GitHub CLI, gh, checked that homeskillet's release workflow "+
+		"built it; without this, one it cannot check is installed, with a note")
 	if inv.wsl == nil {
 		inv.wsl = new(wslOptions)
 	}

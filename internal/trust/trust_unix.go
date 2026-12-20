@@ -8,9 +8,13 @@ package trust
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 )
+
+// macOSAdmin is the group of macOS's administrators, who can become root.
+const macOSAdmin = 80
 
 // checkShared allows path to belong to root as well as to the current user,
 // and to be writable by others only if it is a sticky directory.
@@ -33,6 +37,16 @@ func checkShared(path string, info os.FileInfo) error {
 // copy. info came from the open file, so it describes the bytes copied.
 func checkOpenProgram(file *os.File, info os.FileInfo) error {
 	return checkShared(file.Name(), info)
+}
+
+// checkCommandDir applies checkShared to a directory on the way to a program
+// found on PATH (see CheckCommand), but lets macOS's administrators write to it,
+// as Homebrew does with its own: they could replace any program as root.
+func checkCommandDir(path string, info os.FileInfo) error {
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok && runtime.GOOS == "darwin" && stat.Gid == macOSAdmin && info.Mode().Perm()&0o002 == 0 {
+		return checkOwner(path, info)
+	}
+	return checkShared(path, info)
 }
 
 // checkOwner requires path, as described by info, to belong to the current

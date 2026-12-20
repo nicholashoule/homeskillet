@@ -47,6 +47,7 @@ func TestHandOffArgs(t *testing.T) {
 		{args: []string{"wsl", "install", "--from", "/mnt/c/src/bin/homeskillet-linux-amd64"},
 			want: []string{"wsl", "install", "--distribution=Ubuntu", `--from=C:\src\bin\homeskillet-linux-amd64`}},
 		{args: []string{"wsl", "install", "--from", "/home/you/homeskillet"}, err: "not on a Windows drive"},
+		{args: []string{"wsl", "install", "--require-attestation", "--dry-run"}, want: []string{"wsl", "install", "--distribution=Ubuntu", "--require-attestation", "--dry-run"}},
 	} {
 		inv, err := parse(test.args, new(bytes.Buffer))
 		if err != nil {

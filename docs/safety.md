@@ -244,14 +244,26 @@ everything on the way to running it is checked:
   above, so nobody else can swap the file between the check and the run, and no `noexec` mount of `/tmp` gets in the
   way. It is bounded in size, must match the SHA-256 the release's `SHA256SUMS` lists for it, and must report the
   version asked for, before anything runs it.
+- Where the GitHub CLI, `gh`, is installed, the binary must also have an attestation, signed as it was built, that this
+  project's `release.yml` workflow built it from the tag of the version asked for, so neither a file put in place of a
+  release's nor a genuine build of another release passes. The attestation comes from GitHub, and `gh` fetches the keys
+  to check it with and then verifies it offline, so a failure there is never the network's, and stops the update, as
+  does a `gh` that fails there for a reason of its own. `gh` is found on `PATH`, and is run only when nobody but you or
+  root can change it or swap it, or a directory it is in, for another; on macOS, administrators may, as Homebrew lets
+  them. It runs with settings and a cache of its own in that private directory, is asked only what needs no sign-in, and
+  sends no telemetry.
 - It then installs itself with `self install`, under the rules above, so the version that was running stays installed,
   and the closing note names it when what runs has changed. A version already installed is never downloaded again or
   rewritten.
-- A dry run stops after the download and the checksum check. It runs nothing it downloaded, so what it changes never
-  depends on the download honoring `--dry-run`.
+- A dry run stops after the download and these checks. It runs nothing it downloaded, so what it changes never depends
+  on the download honoring `--dry-run`.
 
-`SHA256SUMS` comes from the same release as the binary, so the check proves the download arrived intact, not who
-published it; the release workflow is what stands behind that ([release.md](release.md#tagging)).
+`SHA256SUMS` comes from the same release as the binary, so it proves the download arrived intact, not who published it;
+the attestation does that ([release.md](release.md#tagging)). When it cannot be checked, since `gh` is missing or too
+old, or GitHub or the keys cannot be reached, the update goes on with `SHA256SUMS` alone and ends with a note that says
+so, on standard error with `--quiet`. That is also what someone able to cut you off from GitHub's API could bring about,
+so `--require-attestation` installs nothing then, and checks a version that is already installed too, as it may have
+been installed unchecked. `wsl install` follows the same rules, with Windows's `gh`.
 
 The once-a-day check behind the "is available" note asks only where GitHub's latest-release page leads, over HTTPS,
 and sends nothing about you or your machine; it runs only for a release build, at a terminal, when the data directory

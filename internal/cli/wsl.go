@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +94,8 @@ func (b windowsBuild) valid() bool {
 // parseWSL reads the arguments after wsl: a command (see wslCommands); then,
 // except for install, a repository, a Windows clone to copy into the
 // distribution or, written / or ~ first, a clone already there; and options.
-// --distribution and --from are wsl's own. Every other option, and every
+// --distribution, --from, and --require-attestation, which is about what
+// Windows downloads, are wsl's own. Every other option, and every
 // argument after the repository, is passed on to homeskillet in the
 // distribution, which checks them as it would its own, so they mean what
 // they mean there: --home names a Linux directory. Options that take a value
@@ -150,7 +152,7 @@ func parseWSL(args []string, output io.Writer) (invocation, error) {
 			return invocation{}, err
 		}
 		switch {
-		case name == "distribution" || name == "from":
+		case name == "distribution" || name == "from" || name == "require-attestation":
 		case boolean:
 			inv.wsl.forward = append(inv.wsl.forward, arg)
 		default:
@@ -162,7 +164,13 @@ func parseWSL(args []string, output io.Writer) (invocation, error) {
 
 // setWSLOption records the options wsl reads itself, among those it passes on.
 func (inv *invocation) setWSLOption(name, value string, boolean, hasValue bool) error {
-	on := !hasValue || value == "true"
+	on := true
+	if boolean && hasValue {
+		var err error
+		if on, err = strconv.ParseBool(value); err != nil {
+			return fmt.Errorf("--%s takes true or false, not %q", name, value)
+		}
+	}
 	switch name {
 	case "distribution":
 		if !wsl.ValidName(value) {
@@ -174,6 +182,11 @@ func (inv *invocation) setWSLOption(name, value string, boolean, hasValue bool) 
 			return errors.New("--from applies only to wsl install")
 		}
 		inv.wsl.from = value
+	case "require-attestation":
+		if inv.sub != "install" {
+			return errors.New("--require-attestation applies only to wsl install")
+		}
+		inv.requireAttestation = on
 	case "repo":
 		return fmt.Errorf("name the repository after the command: homeskillet wsl %s PATH", inv.sub)
 	case "prefix":
@@ -205,6 +218,9 @@ func (inv invocation) wslOperands(operands []string) (invocation, error) {
 	if inv.sub == "install" {
 		if len(operands) > 0 {
 			return invocation{}, fmt.Errorf("unexpected arguments: %s", strings.Join(operands, " "))
+		}
+		if inv.requireAttestation && inv.wsl.from != "" {
+			return invocation{}, errors.New("--require-attestation is about a release wsl install downloads, not a build --from names")
 		}
 		return inv, nil
 	}
@@ -445,6 +461,18 @@ func hasDirectory(output, dir string) bool {
 		}
 	}
 	return false
+}
+
+// unchangedProgram returns the program that output, what self install wrote,
+// says was installed before and stays, or "" when it says none was.
+func unchangedProgram(output string) string {
+	for line := range strings.Lines(output) {
+		fields := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
+		if len(fields) == 3 && fields[0] == "unchanged" && path.IsAbs(fields[2]) {
+			return fields[2]
+		}
+	}
+	return ""
 }
 
 // missingFromPath returns the directory a line, without its newline, says is

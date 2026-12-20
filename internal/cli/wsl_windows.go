@@ -389,8 +389,9 @@ func sendCopy(ctx context.Context, runner wsl.Runner, repo string, args []string
 
 // installWSL installs homeskillet's Linux build, of this version, in the
 // distribution: the build --from names, as make cross makes it, or else this
-// version's release, downloaded and checked against its SHA256SUMS in the
-// distribution. The build is copied into a private temporary directory
+// version's release, downloaded, checked against its attestation where gh can
+// (see checkAttestation), and against its SHA256SUMS in the distribution too.
+// The build is copied into a private temporary directory
 // there, checked to be whole and to run as this version, and then installs
 // itself with self install, as on any Linux, with the options given.
 func installWSL(ctx context.Context, runner wsl.Runner, inv invocation, output, diagnostics io.Writer) error {
@@ -404,11 +405,11 @@ func installWSL(ctx context.Context, runner wsl.Runner, inv invocation, output, 
 	}
 	current := version.Current().Version
 	var program []byte
-	sum := ""
+	var sum, unchecked string
 	if inv.wsl.from != "" {
 		program, err = readLinuxBuild(inv.wsl.from)
 	} else {
-		program, sum, err = downloadLinuxBuild(ctx, current, arch)
+		program, sum, unchecked, err = downloadLinuxBuild(ctx, current, arch, inv, diagnostics)
 	}
 	if err != nil {
 		return err
@@ -432,11 +433,25 @@ func installWSL(ctx context.Context, runner wsl.Runner, inv invocation, output, 
 	if have := versionOf(versionOutput); have != current {
 		return fmt.Errorf("the Linux build is %s, and this is %s; install a Linux build of the same version", have, current)
 	}
+	kept, err := keptAnother(ctx, runner, file, current, sum, inv)
+	if err != nil {
+		return err
+	}
+	if kept != "" && inv.quiet {
+		if _, err := fmt.Fprintln(diagnostics, "homeskillet: "+strings.TrimPrefix(strings.TrimSpace(kept), "note\t")); err != nil {
+			return err
+		}
+	}
 	installed, err := runner.Output(ctx, nil, append([]string{file, "self", "install"}, inv.wsl.forward...)...)
 	if err != nil {
 		return err
 	}
-	notes := installNotes(installed, runner.Distribution(), func(dir string) bool { return onShellPath(ctx, runner, dir) })
+	advice := "once it can be, homeskillet wsl install checks it"
+	if inv.dryRun {
+		advice = wouldInstall
+	}
+	notes := installNotes(installed, runner.Distribution(), func(dir string) bool { return onShellPath(ctx, runner, dir) }) +
+		uncheckedNote(current, unchecked, advice) + kept
 	if _, err := io.WriteString(output, notes); err != nil || inv.dryRun {
 		return err
 	}
@@ -444,6 +459,50 @@ func installWSL(ctx context.Context, runner wsl.Runner, inv invocation, output, 
 		return err
 	}
 	return recordWindowsBuild(ctx, runner, file, inv)
+}
+
+// keptAnother returns a note when the distribution already has version v, and
+// that is not the build just downloaded, whose SHA-256 is sum: an installed
+// version is never rewritten, so what was checked is not what would run there.
+// With --require-attestation it is an error, before anything changes. It asks
+// file, the download, with a dry run of the self install to come, which says
+// whether v is there and where. It is "" for a build --from names.
+func keptAnother(ctx context.Context, runner wsl.Runner, file, v, sum string, inv invocation) (string, error) {
+	if sum == "" {
+		return "", nil
+	}
+	// What it says is for this alone, so --quiet, which hides it, stays out.
+	options := slices.DeleteFunc(slices.Clone(inv.wsl.forward), func(option string) bool {
+		name, _, _ := strings.Cut(strings.TrimLeft(option, "-"), "=")
+		return name == "quiet"
+	})
+	output, err := runner.Output(ctx, nil, append(append([]string{file, "self", "install"}, options...), "--dry-run")...)
+	if err != nil {
+		return "", err
+	}
+	there := unchangedProgram(output)
+	if there == "" {
+		return "", nil
+	}
+	have, err := hashInWSL(ctx, runner, there)
+	if err != nil || strings.EqualFold(have, sum) {
+		return "", err
+	}
+	kept := fmt.Sprintf("%s already has another build of %s, which stays, so the one just downloaded is not what runs there", runner.Distribution(), v)
+	if inv.requireAttestation {
+		return "", errors.New(kept + "\n  --require-attestation takes no build that was not checked. Nothing was changed")
+	}
+	return "note\t" + kept + "\n", nil
+}
+
+// hashInWSL returns the SHA-256 of file in the distribution, computed there.
+func hashInWSL(ctx context.Context, runner wsl.Runner, file string) (string, error) {
+	output, err := runner.Output(ctx, nil, "sha256sum", "--", file)
+	if err != nil {
+		return "", err
+	}
+	sum, _, _ := strings.Cut(strings.TrimSpace(output), " ")
+	return sum, nil
 }
 
 // onShellPath reports whether the user's own shell in the distribution has dir
@@ -551,11 +610,11 @@ func placeBuild(ctx context.Context, runner wsl.Runner, program []byte, sum, fil
 		return fmt.Errorf("the Linux build arrived in %s incomplete; nothing was installed", runner.Distribution())
 	}
 	if sum != "" {
-		hashed, err := runner.Output(ctx, nil, "sha256sum", "--", file)
+		got, err := hashInWSL(ctx, runner, file)
 		if err != nil {
 			return err
 		}
-		if got, _, _ := strings.Cut(strings.TrimSpace(hashed), " "); !strings.EqualFold(got, sum) {
+		if !strings.EqualFold(got, sum) {
 			return errors.New("the downloaded Linux build does not match the release's SHA256SUMS; nothing was installed")
 		}
 	}
@@ -589,32 +648,34 @@ func readLinuxBuild(name string) ([]byte, error) {
 	return program, nil
 }
 
-// downloadLinuxBuild downloads this version's Linux build for arch, and
-// returns it with the SHA-256 the release's SHA256SUMS lists for it, which
-// placeBuild checks in the distribution. Only a release has builds to
-// download.
-func downloadLinuxBuild(ctx context.Context, current, arch string) ([]byte, string, error) {
+// downloadLinuxBuild downloads this version's Linux build for arch, checks it,
+// and returns it with the SHA-256 the release's SHA256SUMS lists for it, which
+// placeBuild checks again in the distribution, and why its attestation was not
+// checked, or "" (see attested). Only a release has builds to download.
+func downloadLinuxBuild(ctx context.Context, current, arch string, inv invocation, diagnostics io.Writer) (program []byte, sum, unchecked string, err error) {
 	name := releaseFile("linux", arch)
 	if !release(current) {
-		return nil, "", fmt.Errorf("this is a development build, %s, with no release to download; build one for Linux with make cross, then:\n"+
+		return nil, "", "", fmt.Errorf("this is a development build, %s, with no release to download; build one for Linux with make cross, then:\n"+
 			"  homeskillet wsl install --from bin\\%s", current, name)
 	}
 	from, err := newDownloader()
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	dir, err := os.MkdirTemp("", "homeskillet-wsl-")
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer os.RemoveAll(dir) //nolint:errcheck // a temporary directory; failing to remove it changes nothing
-	sum, err := downloadRelease(ctx, from, current, name, dir)
-	if err != nil {
-		return nil, "", err
+	if sum, err = downloadRelease(ctx, from, current, name, dir); err != nil {
+		return nil, "", "", err
 	}
-	program, err := safefile.Read(filepath.Join(dir, name), maxProgram)
-	if err != nil {
-		return nil, "", err
+	file := filepath.Join(dir, name)
+	if unchecked, err = checkDownload(ctx, from, build{version: current, sum: sum, file: file, dir: dir}, inv, diagnostics); err != nil {
+		return nil, "", "", err
 	}
-	return program, sum, nil
+	if program, err = safefile.Read(file, maxProgram); err != nil {
+		return nil, "", "", err
+	}
+	return program, sum, unchecked, nil
 }

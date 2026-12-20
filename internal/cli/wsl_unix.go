@@ -113,6 +113,9 @@ func handOffArgs(inv invocation, distribution string, windows func(string) (stri
 		}
 		args = append(args, "--from="+named)
 	}
+	if inv.requireAttestation {
+		args = append(args, "--require-attestation")
+	}
 	if inv.repoGiven {
 		repo, err := fullPath(inv.repo)
 		if err != nil {
