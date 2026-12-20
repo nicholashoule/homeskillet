@@ -74,9 +74,9 @@ var newDownloader = func() (downloader, error) {
 type curl struct{ path string }
 
 // curlOptions are passed on every request: HTTPS and TLS 1.2 or later only,
-// an error status fails the request, and a stalled transfer stops instead of
-// hanging a terminal.
-var curlOptions = []string{"--fail", "--silent", "--show-error", "--proto", "=https", "--tlsv1.2", "--max-time", "600"}
+// an error status fails the request, a stalled transfer stops instead of
+// hanging a terminal, and brackets in a URL mean only themselves.
+var curlOptions = []string{"--globoff", "--fail", "--silent", "--show-error", "--proto", "=https", "--tlsv1.2", "--max-time", "600"}
 
 // getOptions returns the arguments of a download: the redirects GitHub's
 // download URLs lead through are followed, but only to HTTPS, and the
@@ -258,21 +258,35 @@ func verifyDownload(ctx context.Context, name, sum string) error {
 	if info.Size() > maxProgram {
 		return fmt.Errorf("%s is %d bytes, larger than any build of homeskillet; nothing was installed", filepath.Base(name), info.Size())
 	}
-	args, err := hashCommand(name)
+	got, err := fileSum(ctx, name)
 	if err != nil {
 		return err
 	}
-	var stderr strings.Builder
-	cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // G204: the system's hashing tool, checked by hashCommand, over a file in a private temporary directory
-	cmd.Stderr = &stderr
-	output, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("%s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
-	}
-	if got := hexDigest(string(output)); !strings.EqualFold(got, sum) {
+	if !strings.EqualFold(got, sum) {
 		return errors.New("the downloaded build does not match the release's SHA256SUMS; nothing was installed")
 	}
 	return nil
+}
+
+// fileSum returns the SHA-256 of the file at name, as the system's hashing tool
+// computes it (see hashCommand).
+func fileSum(ctx context.Context, name string) (string, error) {
+	args, err := hashCommand(name)
+	if err != nil {
+		return "", err
+	}
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // G204: the system's hashing tool, checked by hashCommand, over a file in a private directory
+	cmd.Stderr = &stderr
+	output, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	sum := hexDigest(string(output))
+	if sum == "" {
+		return "", fmt.Errorf("%s printed no SHA-256", args[0])
+	}
+	return sum, nil
 }
 
 // hexDigest returns the first 64-digit hexadecimal number in output, which is

@@ -71,16 +71,16 @@ published says so and points to `list-remote`. Without a version, `install` inst
 a first install.
 
 `update` asks GitHub which release is newest, downloads the release's `SHA256SUMS` and the binary for this machine into
-a private directory under the [data directory](#data-directory), checks the binary against the listed SHA-256, checks
-that it reports that version, and then runs its `self install` with the same `--home`, `--prefix`, and `--data-dir`, so
-the new version records its own build details and the version you had stays installed (see [Versions and
-Updates](#versions-and-updates)). When what runs has changed, `update` ends by naming the command that runs the old
-version again; `use previous` does the same whenever the old version was the latest. The download comes only from this
-project's releases on GitHub, over HTTPS, with the system's own `curl` and hashing tool at their fixed paths
-([safety.md](safety.md#updating)). A version that is already installed is left as it is, so `update` is safe to run as
-often as you like, and a `--dry-run` downloads and checks without running or installing anything. On Windows,
-homeskillet in a WSL distribution is an installation of its own, so where there is one, an update ends by naming
-`homeskillet wsl install`, which puts the same version there.
+a private directory under the [data directory](#data-directory), checks the binary against the listed SHA-256 and, when
+it can, its attestation (see below), checks that it reports that version, and then runs its `self install` with the same
+`--home`, `--prefix`, and `--data-dir`, so the new version records its own build details and the version you had stays
+installed (see [Versions and Updates](#versions-and-updates)). When what runs has changed, `update` ends by naming the
+command that runs the old version again; `use previous` does the same whenever the old version was the latest. The
+download comes only from this project's releases on GitHub, over HTTPS, with the system's own `curl` and hashing tool at
+their fixed paths ([safety.md](safety.md#updating)). A version that is already installed is left as it is, so `update`
+is safe to run as often as you like, and a `--dry-run` downloads and checks without running or installing anything. On
+Windows, homeskillet in a WSL distribution is an installation of its own, so where there is one, an update ends by
+naming `homeskillet wsl install`, which puts the same version there.
 
 At a terminal, `status`, `link`, `unlink`, and `setup` end with one line when a newer release is available, such as
 `Note: v0.3.1 is available; homeskillet update installs it`. It is meant to stay out of the way:
@@ -103,9 +103,13 @@ export HOMESKILLET_UPDATE_CHECK=off        # ~/.bashrc or ~/.zshrc
 $env:HOMESKILLET_UPDATE_CHECK = 'off'      # $PROFILE
 ```
 
-The check against `SHA256SUMS` proves the download arrived intact, not who published it. Releases from the public
-repository also carry signed build provenance, which `gh attestation verify` checks (see [Downloading a
-Release](#downloading-a-release)); `update` does not check it yet.
+The check against `SHA256SUMS` proves the download arrived intact, not who published it. Each release since v0.3.0 also
+carries a signed attestation that this project's release workflow built it from its tag, and `update` checks that too
+when the GitHub CLI, `gh` 2.68 or later, is installed; it needs no sign-in. A download with no attestation, or one that
+says anything else, is not installed. When the attestation cannot be checked, as without `gh`, or when GitHub does not
+answer, the release is installed all the same, and a note says why and how to check it yourself. With
+`--require-attestation`, nothing is installed then, and a version that is already installed is checked as well; one you
+built yourself has no attestation ([safety.md](safety.md#updating)).
 
 `update`, `install`, `use`, `list`, `list-remote`, and `remove` are the same as `self update`, `self install`, `self
 use`, `self list`, `self releases`, and `self remove`; versions may be written with or without their leading `v`.

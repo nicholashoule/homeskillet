@@ -2,7 +2,7 @@
 
 // self update and self releases: installing a published release of
 // homeskillet, fetched from the project's GitHub releases and checked against
-// its SHA256SUMS, and listing the releases there are.
+// its SHA256SUMS and its attestation, and listing the releases there are.
 
 package cli
 
@@ -32,8 +32,9 @@ import (
 // before anything else happens (see release). The release's SHA256SUMS and
 // the binary for this machine's platform are downloaded (see
 // downloadRelease) into a private directory under the data directory (see
-// stagingDir), the binary is checked against the listed SHA-256, and, unless
-// this is a dry run, checked to report that version and then run to install
+// stagingDir), the binary is checked against the listed SHA-256 and, where gh
+// can, against its attestation (see checkAttestation), and, unless this is a
+// dry run, checked to report that version and then run to install
 // itself with self install, with the same --home, --prefix, --data-dir, and
 // --allow-root, so the version it records is its own. The version that was
 // running stays installed, and the closing note says how to run it again
@@ -73,20 +74,17 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 	// and leave what runs alone.
 	follow := inv.operand == "" && inv.sub == "update" && state.Current != "" && !state.Following
 	if slices.Contains(state.Versions, target) {
+		if inv.requireAttestation {
+			if err := checkInstalled(ctx, from, layout, target, inv); err != nil {
+				return err
+			}
+		}
 		if follow {
 			return followLatest(layout, state.Current, inv.dryRun, output, person)
 		}
-		if person {
-			_, err := fmt.Fprintln(output, upToDate(state, target, inv.operand == "", colorFor(output).on))
-			return err
-		}
-		_, err := fmt.Fprintf(output, "unchanged\t%s\talready installed%s\n", target, chooseHint(state, target))
-		return err
+		return alreadyInstalled(state, target, inv.operand == "", output, person)
 	}
-	// The build for the hardware, not for the translation layer the
-	// running build may be under (see host.Detect).
-	platform, _ := host.Detect()
-	name := releaseFile(platform.OS, platform.Arch)
+	name := hostRelease()
 	dir, err := stagingDir(layout, inv.dryRun)
 	if err != nil {
 		return err
@@ -101,10 +99,12 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 		return err
 	}
 	file := filepath.Join(dir, name)
-	if err := verifyDownload(ctx, file, sum); err != nil {
+	unchecked, err := checkDownload(ctx, from, build{version: target, sum: sum, file: file, dir: dir}, inv, diagnostics)
+	if err != nil {
 		return err
 	}
-	if err := reportDownload(output, target, name, state.Current, inv.dryRun, follow, person); err != nil || inv.dryRun {
+	note := uncheckedNote(target, unchecked, adviceFor(layout, target, inv.dryRun))
+	if err := reportDownload(output, target, name, unchecked, note, state.Current, inv.dryRun, follow, person); err != nil || inv.dryRun {
 		return err
 	}
 	// For a person, the install's notes, such as a directory to add to
@@ -129,7 +129,7 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 		_, err = io.WriteString(output, wslNote())
 		return err
 	}
-	if _, err := fmt.Fprintf(output, "%s %s from GitHub, checked against its SHA256SUMS.\n", paint(colorFor(output).on, styleGood, "Installed"), target); err != nil {
+	if _, err := fmt.Fprintf(output, "%s %s from GitHub, checked against %s.\n", paint(colorFor(output).on, styleGood, "Installed"), target, checkedAgainst(unchecked)); err != nil {
 		return err
 	}
 	if follow {
@@ -142,6 +142,34 @@ func update(ctx context.Context, inv invocation, layout install.Layout, home str
 	}
 	_, err = io.WriteString(output, personNotes(notes.String()+wslNote(), colorFor(output).on))
 	return err
+}
+
+// adviceFor is uncheckedNote's advice when update goes on to install v, or with
+// dryRun would have.
+func adviceFor(layout install.Layout, v string, dryRun bool) string {
+	if dryRun {
+		return wouldInstall
+	}
+	return checkYourself(v, layout.Program(v))
+}
+
+// alreadyInstalled says that update has nothing to do, as v is installed. newest
+// says that v is the newest release, as update without a version finds it.
+func alreadyInstalled(state install.State, v string, newest bool, output io.Writer, person bool) error {
+	text := fmt.Sprintf("unchanged\t%s\talready installed%s", v, chooseHint(state, v))
+	if person {
+		text = upToDate(state, v, newest, colorFor(output).on)
+	}
+	_, err := fmt.Fprintln(output, text)
+	return err
+}
+
+// hostRelease returns the name of the release file for this machine: the build
+// for the hardware, not for the translation layer the running build may be
+// under (see host.Detect).
+func hostRelease() string {
+	platform, _ := host.Detect()
+	return releaseFile(platform.OS, platform.Arch)
 }
 
 // wslNote returns the note that ends an update where there is a WSL
@@ -169,27 +197,32 @@ func personNotes(lines string, color bool) string {
 
 // reportDownload says that target was downloaded and checked, for a script,
 // and for a dry run what would follow: for a person in a sentence, which is
-// all a dry run says to one, for a script in lines. pinned is the version
-// that runs, which update without a version lets go of when follow is set.
-func reportDownload(output io.Writer, target, name, pinned string, dryRun, follow, person bool) error {
+// all a dry run says to one, for a script in lines. unchecked is why the
+// attestation was not checked, or "" (see attested), and note says so; it comes
+// before the install, so that one that fails partway does not hide it. pinned is
+// the version that runs, which update without a version lets go of when follow
+// is set.
+func reportDownload(output io.Writer, target, name, unchecked, note, pinned string, dryRun, follow, person bool) error {
 	if person {
 		if !dryRun {
-			return nil
+			_, err := io.WriteString(output, personNotes(note, colorFor(output).on))
+			return err
 		}
-		text := fmt.Sprintf("%s downloaded %s and checked it against its SHA256SUMS; nothing was installed.\n", dryRunLead(colorFor(output).on), target)
+		text := fmt.Sprintf("%s downloaded %s and checked it against %s; nothing was installed.\n", dryRunLead(colorFor(output).on), target, checkedAgainst(unchecked))
 		if follow {
 			text += fmt.Sprintf("It would then run in place of the pinned %s.\n", pinned)
 		}
-		_, err := io.WriteString(output, text)
+		_, err := io.WriteString(output, text+personNotes(note, colorFor(output).on))
 		return err
 	}
-	if _, err := fmt.Fprintf(output, "downloaded\t%s\t%s, checked against its SHA256SUMS\n", target, name); err != nil || !dryRun {
-		return err
+	text := fmt.Sprintf("downloaded\t%s\t%s, checked against %s\n", target, name, checkedAgainst(unchecked))
+	if dryRun {
+		text += fmt.Sprintf("install\t%s\twould be installed as a version of its own\n", target)
+		if follow {
+			text += fmt.Sprintf("current\tlatest\twould be followed again instead of the pinned %s\n", pinned)
+		}
 	}
-	if _, err := fmt.Fprintf(output, "install\t%s\twould be installed as a version of its own\n", target); err != nil || !follow {
-		return err
-	}
-	_, err := fmt.Fprintf(output, "current\tlatest\twould be followed again instead of the pinned %s\n", pinned)
+	_, err := io.WriteString(output, text+note)
 	return err
 }
 

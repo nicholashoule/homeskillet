@@ -8,6 +8,13 @@ notes on GitHub, so entries say what you can now do, not what was committed; ear
 
 ## [Unreleased]
 
+### Added
+
+- `homeskillet update`, `install VERSION`, and `wsl install` check that homeskillet's own release workflow built the
+  download, from that release's tag, when the GitHub CLI, `gh` 2.68 or later, is installed; it needs no sign-in. A
+  download that fails the check is not installed. When it cannot be checked, as without `gh`, the release is installed
+  as before, and a note says why and how to check it yourself; `--require-attestation` installs nothing then (#55).
+
 ## [0.7.0]
 
 homeskillet 0.7.0 handles more of what goes wrong in daily use: links follow a clone you moved, `setup` no longer takes

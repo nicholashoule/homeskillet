@@ -117,6 +117,10 @@ func checkShared(path string, info os.FileInfo) error {
 	return checkPath(path, rights)
 }
 
+// checkCommandDir applies checkShared to a directory on the way to a program
+// found on PATH (see CheckCommand).
+func checkCommandDir(path string, info os.FileInfo) error { return checkShared(path, info) }
+
 // checkPrivate requires path to belong to the current user or the system and
 // to be writable by nobody else.
 func checkPrivate(path string, _ os.FileInfo) error {

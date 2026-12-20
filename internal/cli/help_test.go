@@ -125,7 +125,7 @@ func TestHelpOptions(t *testing.T) {
 	}
 	// What each command needs before its options, so that only the option
 	// decides whether parse accepts the line.
-	before := map[string][]string{"use": {"use", "latest"}, "remove": {"remove", "0.1.0"}, "self": {"self", "list"}}
+	before := map[string][]string{"use": {"use", "latest"}, "remove": {"remove", "0.1.0"}, "install": {"install", "0.1.0"}, "self": {"self", "update"}}
 	for _, command := range commands {
 		if command == "wsl" || slices.Contains(optionless, command) {
 			continue

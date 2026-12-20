@@ -145,6 +145,40 @@ func CheckProgram(file *os.File) error {
 	return checkOpenProgram(file, info)
 }
 
+// CheckCommand resolves the symlinks in path, a program found on PATH, and
+// returns where it leads, which is what to run: a link could be pointed
+// elsewhere after the check. The program must pass CheckProgram, and nobody but
+// the current user or root may be able to swap it, or a directory it is in, for
+// another (see checkCommandDir).
+func CheckCommand(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("%s is not an absolute path", printable(path))
+	}
+	program, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.Open(program)
+	if err != nil {
+		return "", err
+	}
+	if err := errors.Join(CheckProgram(file), file.Close()); err != nil {
+		return "", err
+	}
+	for dir := filepath.Dir(program); ; dir = filepath.Dir(dir) {
+		info, err := os.Stat(dir)
+		if err != nil {
+			return "", err
+		}
+		if err := checkCommandDir(dir, info); err != nil {
+			return "", err
+		}
+		if dir == filepath.Dir(dir) {
+			return program, nil
+		}
+	}
+}
+
 // checkManifest holds each manifest the repository has (see
 // config.FileNames) to the rules for a linked source (see Resolve): every
 // directory and symlink on the way to it must be private and inside the

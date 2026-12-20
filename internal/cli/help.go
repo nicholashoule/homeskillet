@@ -80,7 +80,7 @@ var commandUsage = map[string][]string{
 // optionOrder is the order help lists options in, most used first.
 var optionOrder = []string{
 	"dry-run", "home", "repo", "platform", "force", "quiet", "verbose", "data-dir", "prefix", "older-than",
-	"distribution", "from", "yes", "allow-root", "allow-open-profile",
+	"distribution", "from", "require-attestation", "yes", "allow-root", "allow-open-profile",
 }
 
 // yesHelp says what --yes approves for each command that takes it, in that
@@ -143,12 +143,18 @@ func argumentHelp(command string) [][2]string {
 // refuses. The self commands named on their own, such as update, take
 // self's.
 func commandOptions(command string, flags *flag.FlagSet) [][2]string {
+	// Those of self's commands that download nothing take no option about
+	// downloads (see checkValues).
+	downloads := slices.Contains([]string{"self", "update", "install", "wsl"}, command)
 	if _, ok := selfAliases[command]; ok {
 		command = "self"
 	}
 	var rows [][2]string
 	for _, name := range optionOrder {
 		allowed, ok := scoped[name]
+		if name == "require-attestation" && !downloads {
+			continue
+		}
 		if f := flags.Lookup(name); f != nil && (!ok && command != "wsl" || slices.Contains(allowed, command)) {
 			row := optionRow(f)
 			if text := yesHelp[command]; name == "yes" && text != "" {

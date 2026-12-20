@@ -289,7 +289,13 @@ func completions(words []string) (string, []string) {
 	if !line.terminated && strings.HasPrefix(line.current, "-") {
 		name, value, hasValue := strings.Cut(strings.TrimLeft(line.current, "-"), "=")
 		if !hasValue {
-			return ":none", options(command, line.current)
+			names := options(command, line.current)
+			// Only these of self's and wsl's commands download (see
+			// checkValues and setWSLOption).
+			if len(rest) > 0 && rest[0] != "update" && rest[0] != "install" {
+				names = slices.DeleteFunc(names, func(name string) bool { return strings.HasSuffix(name, "-require-attestation") })
+			}
+			return ":none", names
 		}
 		if f := line.flags.Lookup(name); f != nil && !isBool(f) {
 			return optionValues(name, value)

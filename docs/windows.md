@@ -429,8 +429,8 @@ Windows, the error says so.
 acts in a distribution, WSL's default unless `--distribution NAME` names another:
 
 - **install** puts homeskillet's Linux build, of the same version, in the distribution. A release downloads
-  `homeskillet-linux-<arch>` with Windows's `curl`, for the distribution's architecture, and checks it against the
-  release's `SHA256SUMS` inside the distribution; a development build installs the one `make cross` built, given with
+  `homeskillet-linux-<arch>` for the distribution's architecture and checks it as [`update`](install.md#updating) does,
+  with Windows's `curl` and `gh`; a development build installs the one `make cross` built, given with
   `--from bin\homeskillet-linux-amd64`. The build is copied into a private temporary directory there, checked to have
   arrived whole and to run as this version, and installs itself with `self install`, as on any Linux. Then it makes the
   command there run it, as the other `wsl` commands need: following `latest` when it is the newest, which also ends an

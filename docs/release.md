@@ -52,7 +52,9 @@ a GitHub Release, where people look for them:
   valid for the module path: a `v2` or later tag needs the path to end in `/v2` first.
 - From a public repository, it attests each binary's provenance with `actions/attest-build-provenance`: a statement
   signed through GitHub that this workflow built the file from this commit, checked with `gh attestation verify`.
-  GitHub offers attestations only to public repositories, so a private one skips the step.
+  GitHub offers attestations only to public repositories, so a private one skips the step. `homeskillet update` accepts
+  a release only from `.github/workflows/release.yml` in this repository, so renaming or moving either would stop every
+  installed homeskillet that can check from updating.
 - It creates the Release, titled `homeskillet vX.Y.Z`, with the changelog section as its notes and the binaries and
   `SHA256SUMS` attached, as a pre-release when the tag has a pre-release part, such as `v0.2.0-rc.1`.
 

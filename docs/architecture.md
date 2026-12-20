@@ -151,9 +151,11 @@ otherwise. `install.New` resolves the prefix's existing directories, then:
   version, it then follows `latest` if a version was pinned (`followLatest`), dropping the install's line about the pin:
   `latestVersion` reads where GitHub's latest-release page redirects, `downloadRelease` fetches `SHA256SUMS` and then
   the binary for the detected hardware with the system's `curl` at a fixed path, `verifyDownload` hashes it with the
-  system's hashing tool, and the download then installs itself with `self install`, as `wsl install` has a Linux build
-  do in a distribution. The download is staged under the data directory, not `/tmp`, and a dry run stops before anything
-  downloaded runs ([safety.md](safety.md#updating)).
+  system's hashing tool, `checkAttestation` (attestation.go) has `gh` verify who built it, and the download then
+  installs itself with `self install`, as `wsl install` has a Linux build do in a distribution. The steps of
+  `checkAttestation` keep an attestation that is wrong, which stops the update, apart from one that could not be checked
+  (`uncheckedError`), which does not, without reading what `gh` prints. The download is staged under the data directory,
+  not `/tmp`, and a dry run stops before anything downloaded runs ([safety.md](safety.md#updating)).
 - `prepare` (`prepare.go`) needs no repository. On Windows it probes Developer Mode with `host.ProbeSymlinks`, which
   unlike `host.CheckSymlinks` does not keep its answer, and offers winget's registration and the Git and PowerShell 7
   installs as built-in steps: `setup.PrepareBuiltin` and `setup.RunBuiltin` give them the review, prompt, PATH, and done
@@ -268,9 +270,9 @@ Like `link.Prepare`, each command checks everything before changing anything, an
   no copy of a clone is deleted because the clone is gone.
 
 Files homeskillet parses are read with size limits: 1 MiB for each manifest, 64 KiB for a `build.json`, 4 KiB for
-`update.json`, and, for `update`, 64 KiB for a release's `SHA256SUMS` and 64 MiB for a build; a copy sent
-to WSL is bounded in size and in files too (package mirror). Exported functions treat a nil output writer as discarding
-and a nil context as `context.Background`.
+`update.json`, and, for `update`, 64 KiB for a release's `SHA256SUMS`, 4 MiB for attestations, and 64 MiB for a build; a
+copy sent to WSL is bounded in size and in files too (package mirror). Exported functions treat a nil output writer as
+discarding and a nil context as `context.Background`.
 
 Preflight is not a transaction or a concurrency guarantee, and two `self` commands running at once can race. An
 application-time I/O failure may leave partial changes. Do not change a manifest or filesystem structure concurrently

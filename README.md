@@ -48,6 +48,9 @@ homeskillet use 0.3.1         # run that version; use latest follows the newest 
 homeskillet remove 0.3.0      # delete a version you no longer need, unless it runs
 ```
 
+`update` checks each download against the release's `SHA256SUMS` and, where the GitHub CLI is installed, that this
+project's own release workflow built it ([docs/install.md](docs/install.md#updating)).
+
 `homeskillet wsl` needs the same version in WSL as on Windows, so if you use it, run `homeskillet wsl install` after an
 update.
 
