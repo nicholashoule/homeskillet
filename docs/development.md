@@ -177,14 +177,14 @@ and only a few lines of script that mark the menu item for the section in view, 
 gopher in `site/images/` is the Go project's own file, Renee French's design under Creative Commons Attribution 4.0,
 which the page credits; `skillet.svg` beside it is the header's skillet, drawn alone as the browser tab's icon.
 
-The page's head is written for search engines and link previews. The title and description lead with what people
-search for, dotfiles and the systems homeskillet runs on, and the Open Graph tags repeat them for previews in chat and
-social apps. The canonical URL makes `/` and `/index.html`, which Pages both serves, one page to a search engine, and
-the schema.org structured data says the page describes a free program, for which systems, and where its source and
-downloads are; it names no version, which would go stale with each release. The canonical URL, `og:url`, `og:image`,
-and the structured data name the site's address, so change them together if it moves, as to a custom domain.
-`robots.txt` and a sitemap are left out: crawlers read them only at the root of a host, and a project page lives under
-`nicholashoule.github.io/homeskillet/`, so one in `site/` would be ignored.
+The page's head is written for search engines and link previews. The title and description lead with what people search
+for, dotfiles and the systems homeskillet runs on, and the Open Graph tags repeat them for previews in chat and social
+apps. The canonical URL makes `/` and `/index.html`, which Pages both serves, one page to a search engine, and the
+schema.org structured data says the page describes a free program, for which systems, and where its source and downloads
+are; it names no version, which would go stale with each release, and neither do the page's examples. The canonical URL,
+`og:url`, `og:image`, and the structured data name the site's address, so change them together if it moves, as to a
+custom domain. `robots.txt` and a sitemap are left out: crawlers read them only at the root of a host, and a project
+page lives under `nicholashoule.github.io/homeskillet/`, so one in `site/` would be ignored.
 
 Link previews show `images/social-preview.png`, a PNG because chat and social apps do not show SVG. It is rendered from
 `images/social-preview.svg` with ImageMagick, by the command in that file's opening comment, which leaves out metadata

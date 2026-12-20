@@ -43,9 +43,9 @@ From then on, homeskillet manages its own versions, on every system:
 homeskillet update            # install the newest release and run it, keeping the one you have
 homeskillet list              # installed versions, and which one runs
 homeskillet list-remote       # published versions, and which are installed
-homeskillet install 0.3.1     # install that release, without changing which one runs
-homeskillet use 0.3.1         # run that version; use latest follows the newest again
-homeskillet remove 0.3.0      # delete a version you no longer need, unless it runs
+homeskillet install VERSION   # install that release, without changing which one runs
+homeskillet use VERSION       # run that version; use latest follows the newest again
+homeskillet remove VERSION    # delete a version you no longer need, unless it runs
 ```
 
 `update` checks each download against the release's `SHA256SUMS` and, where the GitHub CLI is installed, that this
