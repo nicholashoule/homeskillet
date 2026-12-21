@@ -44,6 +44,9 @@ func TestHandOffArgs(t *testing.T) {
 		{args: []string{"wsl", "link", `C:\Users\you\dotfiles`, ".bashrc"},
 			want: []string{"wsl", "link", "--distribution=Ubuntu", `C:\Users\you\dotfiles`, ".bashrc"}},
 		{args: []string{"wsl", "setup", "d:/dotfiles", "fonts"}, want: []string{"wsl", "setup", "--distribution=Ubuntu", "d:/dotfiles", "fonts"}},
+		// Here a step's name, but its first word, which the Windows build reads as the repository.
+		{args: []string{"wsl", "setup", `C:\Users\you\dotfiles`, "fonts"},
+			want: []string{"wsl", "setup", "--distribution=Ubuntu", `C:\Users\you\dotfiles`, "fonts"}},
 		{args: []string{"wsl", "link", `\\server\share\dotfiles`}, want: []string{"wsl", "link", "--distribution=Ubuntu", `\\server\share\dotfiles`}},
 		{args: []string{"wsl", "setup", "c:fonts"}, want: []string{"wsl", "setup", "--distribution=Ubuntu", "c:fonts"}},
 		{args: []string{"wsl", "status", "~/dotfiles-wsl"}, want: []string{"wsl", "status", "--distribution=Ubuntu", filepath.Join(home, "dotfiles-wsl")}},

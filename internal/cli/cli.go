@@ -941,16 +941,17 @@ func openRepository(inv invocation, home string) (repo string, manifest config.M
 // clone instead. The line must work where the person is, in a WSL shell or on
 // Windows, and the Linux build cannot tell which when the Windows build runs
 // it, so it names the clone as Windows does, which both take (see
-// windowsNamed), and homeskillet as both have it installed.
+// windowsNamed), quoted as both read it (see windowsWord), and homeskillet as
+// both have it installed.
 func commandsNaming(inv invocation, data string, repos []string) string {
 	self := selfName()
 	var lines strings.Builder
 	for _, repo := range repos {
-		program, command, name := self, inv.command, repo
+		line := fmt.Sprintf("%s %s %s", self, inv.command, shellWord(repo))
 		if clone, ok := cloneOf(data, repo); ok && windowsNamed(clone) && slices.Contains(wslCommands, inv.command) {
-			program, command, name = install.Binary, "wsl "+inv.command, clone
+			line = fmt.Sprintf("%s wsl %s %s", install.Binary, inv.command, windowsWord(clone))
 		}
-		fmt.Fprintf(&lines, "\n    %s %s %s", program, command, shellWord(name))
+		fmt.Fprintf(&lines, "\n    %s", line)
 	}
 	return lines.String()
 }

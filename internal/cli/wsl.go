@@ -227,7 +227,7 @@ func (inv invocation) wslOperands(operands []string) (invocation, error) {
 	// After setup, other words name steps, so there too the repository must
 	// plainly be a path.
 	if len(operands) > 0 && operands[0] != "--" && operands[0] != "" &&
-		(inv.sub != "setup" || isPath(operands[0]) || linuxPath(operands[0]) || windowsNamed(operands[0])) {
+		(inv.sub != "setup" || isPath(operands[0]) || linuxPath(operands[0])) {
 		inv.repo, operands = operands[0], operands[1:]
 		inv.repoGiven = true
 	}
@@ -380,6 +380,32 @@ func windowsNamed(p string) bool {
 		return true
 	}
 	return len(p) > 2 && 'a' <= p[0]|0x20 && p[0]|0x20 <= 'z' && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+// PowerShell ends a quoted string at any of these, curly quotes as well as
+// straight ones.
+const (
+	powerShellSingle = "'\u2018\u2019\u201a\u201b"
+	powerShellDouble = "\"\u201c\u201d\u201e"
+)
+
+// windowsWord returns p, a path as Windows names it, as a word to paste in a
+// WSL shell or in PowerShell (see commandsNaming). In single quotes both read
+// every character as it is but a quote, which each escapes its own way, so a
+// path with one goes in double quotes. Both read those alike unless the path
+// has $ or `, which both expand there, a double quote, ! for bash's history,
+// or a backslash that bash reads as escaping the next one or the closing
+// quote. Such a path is quoted for bash, where the Linux build runs.
+func windowsWord(p string) string {
+	switch {
+	case !config.Printable(p):
+		return displayPath(p)
+	case !strings.ContainsAny(p, powerShellSingle):
+		return "'" + p + "'"
+	case !strings.ContainsAny(p, powerShellDouble+"$`!") && !strings.Contains(p, `\\`) && !strings.HasSuffix(p, `\`):
+		return `"` + p + `"`
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // inDistribution returns p, a path in the distribution, as homeskillet there

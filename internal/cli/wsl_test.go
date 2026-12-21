@@ -594,7 +594,7 @@ func TestHomeNamesTheClone(t *testing.T) {
 	if err := os.WriteFile(copied+".json", []byte(record), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	clone := shellWord(`C:\Users\you\dot files`)
+	clone := `'C:\Users\you\dot files'`
 	for _, command := range []string{"status", "link", "unlink", "setup"} {
 		if got, want := advice(command, home), "    homeskillet wsl "+command+" "+clone; !strings.Contains(got, want) || strings.Contains(got, mirrorsDir) {
 			t.Errorf("%s: %q, want %q and not the copy", command, got, want)
@@ -611,6 +611,29 @@ func TestHomeNamesTheClone(t *testing.T) {
 	for _, want := range []string{"several repositories", "    homeskillet link " + shellWord(repo), "    homeskillet wsl link " + clone} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a clone's copy and another repository: %q, want %q", got, want)
+		}
+	}
+}
+
+// TestWindowsWord quotes paths as Windows names them so that bash and
+// PowerShell read each alike, and where no word does that, as bash reads it.
+func TestWindowsWord(t *testing.T) {
+	for _, test := range []struct{ path, want string }{
+		{`C:\Users\you\dot files`, `'C:\Users\you\dot files'`},
+		{"C:\\Users\\you\\$x`y", "'C:\\Users\\you\\$x`y'"},
+		{`\\server\share\dotfiles`, `'\\server\share\dotfiles'`},
+		// A quote ends either single-quoted string, so double quotes it is.
+		{`C:\Users\O'Brien\dot files`, `"C:\Users\O'Brien\dot files"`},
+		{"C:\\Users\\O\u2019Brien\\dotfiles", "\"C:\\Users\\O\u2019Brien\\dotfiles\""},
+		// Each of these reads differently in double quotes in one of them.
+		{`C:\Users\O'Brien\$x`, `'C:\Users\O'\''Brien\$x'`},
+		{`C:\Users\O'Brien!`, `'C:\Users\O'\''Brien!'`},
+		{`\\server\O'Brien`, `'\\server\O'\''Brien'`},
+		{"C:\\Users\\O\u2019Brien\\\u201cdotfiles\u201d", "'C:\\Users\\O\u2019Brien\\\u201cdotfiles\u201d'"},
+		{"C:\\Users\\you\x1b[2J", displayPath("C:\\Users\\you\x1b[2J")},
+	} {
+		if got := windowsWord(test.path); got != test.want {
+			t.Errorf("windowsWord(%q) = %q, want %q", test.path, got, test.want)
 		}
 	}
 }
