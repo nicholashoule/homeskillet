@@ -372,6 +372,42 @@ func linuxPath(p string) bool {
 	return strings.HasPrefix(p, "/") || p == "~" || strings.HasPrefix(p, "~/")
 }
 
+// windowsNamed reports whether p is a path in full as Windows writes one, from
+// a drive, as in C:\Users\you\dotfiles, or from a network share. In a WSL shell
+// that names a Windows clone as /mnt/c/... does (see handOffArgs).
+func windowsNamed(p string) bool {
+	if strings.HasPrefix(p, `\\`) {
+		return true
+	}
+	return len(p) > 2 && 'a' <= p[0]|0x20 && p[0]|0x20 <= 'z' && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+// PowerShell ends a quoted string at any of these, curly quotes as well as
+// straight ones.
+const (
+	powerShellSingle = "'\u2018\u2019\u201a\u201b"
+	powerShellDouble = "\"\u201c\u201d\u201e"
+)
+
+// windowsWord returns p, a path as Windows names it, as a word to paste in a
+// WSL shell or in PowerShell (see commandsNaming). In single quotes both read
+// every character as it is but a quote, which each escapes its own way, so a
+// path with one goes in double quotes. Both read those alike unless the path
+// has $ or `, which both expand there, a double quote, ! for bash's history,
+// or a backslash that bash reads as escaping the next one or the closing
+// quote. Such a path is quoted for bash, where the Linux build runs.
+func windowsWord(p string) string {
+	switch {
+	case !config.Printable(p):
+		return displayPath(p)
+	case !strings.ContainsAny(p, powerShellSingle):
+		return "'" + p + "'"
+	case !strings.ContainsAny(p, powerShellDouble+"$`!") && !strings.Contains(p, `\\`) && !strings.HasSuffix(p, `\`):
+		return `"` + p + `"`
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
 // inDistribution returns p, a path in the distribution, as homeskillet there
 // takes it when started in the user's home: ~ as . and ~/x as ./x, since no
 // shell expands them.
@@ -546,6 +582,16 @@ func readCopyRecord(copied string) (copyRecord, bool) {
 	return record, record.Source != "" && config.Printable(record.Source) && !record.Updated.IsZero()
 }
 
+// cloneOf returns the Windows clone that repo is a copy of, and whether repo is
+// a copy in data, the data directory, with a record of its clone.
+func cloneOf(data, repo string) (string, bool) {
+	if filepath.Dir(repo) != filepath.Join(data, mirrorsDir) || !mirror.ValidName(filepath.Base(repo)) {
+		return "", false
+	}
+	record, ok := readCopyRecord(repo)
+	return record.Source, ok
+}
+
 // listSources writes, for mirrorCommand's sources, a line for each copy that
 // the record says has links in the home: its name and the Windows clone it is
 // a copy of. A copy without a record of its clone is left out. It changes
@@ -565,11 +611,8 @@ func listSources(inv invocation, output io.Writer) error {
 	}
 	var sources strings.Builder
 	for _, repo := range linked {
-		if filepath.Dir(repo) != filepath.Join(data, mirrorsDir) || !mirror.ValidName(filepath.Base(repo)) {
-			continue
-		}
-		if record, ok := readCopyRecord(repo); ok {
-			fmt.Fprintf(&sources, "%s %s\n", filepath.Base(repo), record.Source)
+		if clone, ok := cloneOf(data, repo); ok {
+			fmt.Fprintf(&sources, "%s %s\n", filepath.Base(repo), clone)
 		}
 	}
 	_, err = io.WriteString(output, sources.String())

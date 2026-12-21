@@ -8,6 +8,12 @@ notes on GitHub, so entries say what you can now do, not what was committed; ear
 
 ## [Unreleased]
 
+### Fixed
+
+- `homeskillet wsl link .` in your WSL home now names the Windows clone to link instead, as in `homeskillet wsl link
+  'C:\Users\you\dotfiles'`, which works as written in a WSL shell and in PowerShell. It named homeskillet's own copy of
+  the clone, and linking that brought none of your changes across (#59).
+
 ## [0.8.0]
 
 homeskillet 0.8.0 checks who built what it downloads. Where the GitHub CLI is installed, it refuses a release that

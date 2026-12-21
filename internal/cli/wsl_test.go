@@ -557,3 +557,83 @@ func TestReceiveMirror(t *testing.T) {
 		}
 	}
 }
+
+// TestHomeNamesTheClone names the home as the repository, and then none, where
+// what is linked into it is homeskillet's copy of a Windows clone. Linking the
+// copy would bring no change across, so the advice names the clone, for wsl;
+// for a command wsl does not have, and for any other repository, it names what
+// is linked.
+func TestHomeNamesTheClone(t *testing.T) {
+	requireSymlinks(t)
+	repo, home := repository(t, "home/.vimrc")
+	copied := filepath.Join(home, ".local", "share", "homeskillet", mirrorsDir, "dotfiles-1")
+	if err := os.MkdirAll(filepath.Join(copied, "home"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(copied, "home", ".bashrc"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke("link", copied, home); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	advice := func(args ...string) string {
+		t.Helper()
+		err := Run(context.Background(), append(args, "--home", home), nil, new(bytes.Buffer), new(bytes.Buffer))
+		if !errors.Is(err, config.ErrNothingToManage) {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return err.Error()
+	}
+	// Without a record of its clone, the copy is all there is to name.
+	asCopy := "homeskillet link " + shellWord(copied)
+	if got := advice("link", home); !strings.Contains(got, asCopy) {
+		t.Errorf("a copy of no known clone: %q, want %q", got, asCopy)
+	}
+	record := `{"source":"C:\\Users\\you\\dot files","updated":"2026-01-02T03:04:05Z"}`
+	if err := os.WriteFile(copied+".json", []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clone := `'C:\Users\you\dot files'`
+	for _, command := range []string{"status", "link", "unlink", "setup"} {
+		if got, want := advice(command, home), "    homeskillet wsl "+command+" "+clone; !strings.Contains(got, want) || strings.Contains(got, mirrorsDir) {
+			t.Errorf("%s: %q, want %q and not the copy", command, got, want)
+		}
+	}
+	data := filepath.Dir(filepath.Dir(copied))
+	if got, want := commandsNaming(invocation{command: "check"}, data, []string{copied}), "homeskillet check "+shellWord(copied); !strings.Contains(got, want) {
+		t.Errorf("check, which wsl does not have: %q, want %q", got, want)
+	}
+	if _, err := invoke("link", repo, home); err != nil {
+		t.Fatal(err)
+	}
+	got := advice("link")
+	for _, want := range []string{"several repositories", "    homeskillet link " + shellWord(repo), "    homeskillet wsl link " + clone} {
+		if !strings.Contains(got, want) {
+			t.Errorf("a clone's copy and another repository: %q, want %q", got, want)
+		}
+	}
+}
+
+// TestWindowsWord quotes paths as Windows names them so that bash and
+// PowerShell read each alike, and where no word does that, as bash reads it.
+func TestWindowsWord(t *testing.T) {
+	for _, test := range []struct{ path, want string }{
+		{`C:\Users\you\dot files`, `'C:\Users\you\dot files'`},
+		{"C:\\Users\\you\\$x`y", "'C:\\Users\\you\\$x`y'"},
+		{`\\server\share\dotfiles`, `'\\server\share\dotfiles'`},
+		// A quote ends either single-quoted string, so double quotes it is.
+		{`C:\Users\O'Brien\dot files`, `"C:\Users\O'Brien\dot files"`},
+		{"C:\\Users\\O\u2019Brien\\dotfiles", "\"C:\\Users\\O\u2019Brien\\dotfiles\""},
+		// Each of these reads differently in double quotes in one of them.
+		{`C:\Users\O'Brien\$x`, `'C:\Users\O'\''Brien\$x'`},
+		{`C:\Users\O'Brien!`, `'C:\Users\O'\''Brien!'`},
+		{`\\server\O'Brien`, `'\\server\O'\''Brien'`},
+		{"C:\\Users\\O\u2019Brien\\\u201cdotfiles\u201d", "'C:\\Users\\O\u2019Brien\\\u201cdotfiles\u201d'"},
+		{"C:\\Users\\you\x1b[2J", displayPath("C:\\Users\\you\x1b[2J")},
+	} {
+		if got := windowsWord(test.path); got != test.want {
+			t.Errorf("windowsWord(%q) = %q, want %q", test.path, got, test.want)
+		}
+	}
+}
